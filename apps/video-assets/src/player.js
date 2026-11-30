@@ -24,6 +24,11 @@ const PICK_A_CLIP = 'Välj ett klipp från någon av videoflikarna.';
 const PROXY_STALE_MS = 3 * 60 * 1000;
 // After starting the job, how long to wait for its first status before starting it again.
 const PROXY_START_SECONDS = 5 * 60;
+// The largest trimmed clip the job can hold: it is written in the job's memory (32 GB) before it
+// is uploaded.
+const TRIM_MAX_BYTES = 24e9;
+// The containers a trim can write (services/video-proxy/src/trim.js).
+const TRIM_EXTENSIONS = /\.(mov|mp4|m4v|mxf)$/i;
 // How long a signed link works.
 const PROXY_LINK_SECONDS = 3600;
 
@@ -84,22 +89,33 @@ function selectedVideo_(sheet, range) {
 
 /**
  * Called by the dialog, again and again while it waits. Returns the proxy's state:
- *   { state: 'done', url, info, rules } play url (signed for an hour); info as the job wrote it;
- *                                       rules: what the profiles say about its length (lengthRules_)
+ *   { state: 'done', url, info, rules, file }  play url (signed for an hour); info as the job wrote
+ *                                       it; rules: what the profiles say about its length
+ *                                       (lengthRules_); file: { md5, canUndo, trimmedAt, trimmedBy,
+ *                                       recipient (its Recipient status in Video Assets) }
  *   { state: 'working', percent }      being made
  *   { state: 'starting' }              the job was started and has not reported yet
  *   { state: 'error', message }        it failed; call again with retry true to try again
+ *   { state: 'trimming' }              the clip is being trimmed (or a trim undone): see trimStatus
  */
 function videoProxy(fileId, retry) {
   const cfg = proxyConfig_();
   const file = Drive.Files.get(fileId, { supportsAllDrives: true, fields: 'id,name,mimeType,md5Checksum,size,modifiedTime,properties' });
   if (!isVideoFile_(file.mimeType)) throw new Error(`"${file.name}" är ingen video.`);
+  const now = Date.now();
+  const trim = readProxyStatus_(cfg, trimObject_(fileId));
+  if (trim && trim.state === 'working' && now - Date.parse(trim.updated) < PROXY_STALE_MS) return { state: 'trimming' };
+  if (trim && trim.state === 'done') afterTrim_(fileId, trim); // when the window was closed before the trim was done
   const object = proxyObject_(file);
   const status = readProxyStatus_(cfg, object);
-  const now = Date.now();
   if (status && status.state === 'done') {
+    const props = file.properties || {};
     return { state: 'done', url: signedStorageUrl_(cfg, 'GET', object + '.mp4', PROXY_LINK_SECONDS, new Date(now)), info: status,
-             rules: lengthRulesOrError_(file.properties || {}) };
+             rules: lengthRulesOrError_(props),
+             file: { md5: file.md5Checksum || '', canUndo: Boolean(props['sesport.trimmedFrom']),
+                     trimmedAt: props['sesport.trimmedAt'] || '', trimmedBy: props['sesport.trimmedBy'] || '',
+                     trimmable: TRIM_EXTENSIONS.test(file.name || '') && Boolean(file.md5Checksum),
+                     recipient: recipientStatusOf_(fileId) } };
   }
   if (status && status.state === 'working' && now - Date.parse(status.updated) < PROXY_STALE_MS) {
     return { state: 'working', percent: Number(status.percent) || 0 };
@@ -173,23 +189,174 @@ function startProxy_(cfg, file, object, retry) {
   lock.waitLock(20000);
   try {
     if (cache.get(key) && !retry) return { state: 'starting' };
-    try {
-      runCloudRunJob_(cfg.job, {
-        env: { FILE_ID: file.id, OBJECT: object, REQUESTED_BY: Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail() },
-      });
-    } catch (e) {
-      if (/\b403\b|PERMISSION_DENIED/.test(e.message)) {
-        throw new Error(`Du får inte starta jobbet som gör förhandsvisningar. Be en administratör ge dig rollen ` +
-          `"Cloud Run Jobs Executor With Overrides" på jobbet ${cfg.job.name}.`);
-      }
-      throw e;
-    }
+    startJob_(cfg, { FILE_ID: file.id, OBJECT: object });
     cache.put(key, '1', PROXY_START_SECONDS);
   } finally {
     lock.releaseLock();
   }
   console.log(`Started ${cfg.job.name} for "${file.name}" (${file.id}) -> ${object}`);
   return { state: 'starting' };
+}
+
+/** Starts the job with env (plus who asked); a missing role is explained in Swedish. */
+function startJob_(cfg, env) {
+  try {
+    runCloudRunJob_(cfg.job, {
+      env: Object.assign({ REQUESTED_BY: Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail() }, env),
+    });
+  } catch (e) {
+    if (/\b403\b|PERMISSION_DENIED/.test(e.message)) {
+      throw new Error(`Du får inte starta jobbet som gör förhandsvisningar och trimningar. Be en administratör ge dig rollen ` +
+        `"Cloud Run Jobs Executor With Overrides" på jobbet ${cfg.job.name}.`);
+    }
+    throw e;
+  }
+}
+
+// --- Trimming (phase 3) -------------------------------------------------------------------------------
+// Spara trim starts the job in trim mode: it cuts the clip to the in and out points and uploads it
+// as a new version of the same Drive file. Drive keeps the version before for 30 days, so Ångra
+// trim (undo mode) can put it back. The job writes its progress to trims/<file ID>.json, with the
+// run's ID; trimStatus reads it. Once done, the clip is probed again and its Duration in Video
+// Assets updated.
+
+/** Where a file's trim status goes in the bucket, without extension. */
+function trimObject_(fileId) {
+  return 'trims/' + fileId;
+}
+
+/**
+ * Called by the dialog: trims fileId to the frames inFrame..outFrame (both kept). md5: the content
+ * the person looked at; a file changed since is refused. Returns { run } to follow with trimStatus.
+ */
+function saveTrim(fileId, inFrame, outFrame, md5) {
+  const cfg = proxyConfig_();
+  const file = trimmableFile_(cfg, fileId, md5);
+  const first = Math.round(Number(inFrame));
+  const last = Math.round(Number(outFrame));
+  const proxy = readProxyStatus_(cfg, proxyObject_(file));
+  const frames = proxy && proxy.state === 'done' ? Number(proxy.frames) : 0;
+  if (!(first >= 0) || !(last >= first) || (frames && last >= frames)) {
+    throw new Error(`In- och ut-punkten stämmer inte (${inFrame}–${outFrame}).`);
+  }
+  if (frames && first === 0 && last === frames - 1) throw new Error('Sätt en in- eller ut-punkt först.');
+  const estimate = frames ? Number(file.size) * (last - first + 1) / frames : Number(file.size);
+  if (estimate > TRIM_MAX_BYTES) {
+    throw new Error(`Det trimmade klippet blir ungefär ${Math.round(estimate / 1e9)} GB, och här går det att trimma klipp ` +
+      `upp till ${Math.round(TRIM_MAX_BYTES / 1e9)} GB.`);
+  }
+  return startTrimJob_(cfg, file, { MODE: 'trim', IN_FRAME: String(first), OUT_FRAME: String(last) });
+}
+
+/** Called by the dialog: puts the version before the last trim of fileId back. */
+function undoTrim(fileId, md5) {
+  const cfg = proxyConfig_();
+  const file = trimmableFile_(cfg, fileId, md5);
+  if (!(file.properties || {})['sesport.trimmedFrom']) throw new Error('Klippet har ingen trimning att ångra.');
+  return startTrimJob_(cfg, file, { MODE: 'undo' });
+}
+
+/** The file to trim or untrim; throws (in Swedish) when it changed, or a trim is already running. */
+function trimmableFile_(cfg, fileId, md5) {
+  const file = Drive.Files.get(fileId, { supportsAllDrives: true, fields: 'id,name,mimeType,md5Checksum,size,properties' });
+  if (!TRIM_EXTENSIONS.test(file.name || '')) throw new Error(`"${file.name}" kan inte trimmas här: bara .mov, .mp4 och .mxf.`);
+  if (!md5 || file.md5Checksum !== md5) throw new Error('Klippet har ändrats sedan fönstret öppnades. Stäng och öppna det igen.');
+  const running = readProxyStatus_(cfg, trimObject_(fileId));
+  if (running && running.state === 'working' && Date.now() - Date.parse(running.updated) < PROXY_STALE_MS) {
+    throw new Error('Klippet trimmas redan.');
+  }
+  return file;
+}
+
+function startTrimJob_(cfg, file, env) {
+  const run = Utilities.getUuid();
+  const cache = CacheService.getScriptCache();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    if (cache.get('trim-start:' + file.id)) throw new Error('Klippet trimmas redan.');
+    startJob_(cfg, Object.assign({ FILE_ID: file.id, OBJECT: trimObject_(file.id), EXPECTED_MD5: file.md5Checksum, RUN_ID: run }, env));
+    cache.put('trim-start:' + file.id, run, 300); // until the job has written its first status
+  } finally {
+    lock.releaseLock();
+  }
+  console.log(`Started ${cfg.job.name} (${env.MODE}) for "${file.name}" (${file.id}), run ${run}`);
+  return { run: run };
+}
+
+/**
+ * Called by the dialog while a trim (or undo) runs. run: the one it started ('' for any, when the
+ * dialog was opened during a trim). Returns { state: 'starting' }, { state: 'working', action,
+ * step, percent }, { state: 'done', action, md5, seconds } or { state: 'error', action, message }.
+ * When it is done, the clip is probed again and its Duration in Video Assets updated (once).
+ */
+function trimStatus(fileId, run) {
+  const cfg = proxyConfig_();
+  const status = readProxyStatus_(cfg, trimObject_(fileId));
+  if (!status || (run && status.run !== run)) {
+    const started = CacheService.getScriptCache().get('trim-start:' + fileId);
+    if (run && !started) return { state: 'error', message: 'Trimningen startade inte. Se jobbets loggar i Cloud Run.' };
+    return { state: 'starting' };
+  }
+  if (status.state === 'working' && Date.now() - Date.parse(status.updated) >= PROXY_STALE_MS) {
+    return { state: 'error', action: status.action, message: 'Trimningen avbröts. Klippet är oförändrat om den inte hann spara.' };
+  }
+  if (status.state === 'done') afterTrim_(fileId, status);
+  return { state: status.state, action: status.action || 'trim', step: status.step || '', percent: Number(status.percent) || 0,
+           md5: status.md5 || '', seconds: status.seconds, message: status.message || '' };
+}
+
+/** Once per finished trim: probes the clip again and updates its Duration in Video Assets. */
+function afterTrim_(fileId, status) {
+  const cache = CacheService.getScriptCache();
+  const key = 'trim-done:' + fileId + ':' + (status.run || status.md5);
+  if (cache.get(key)) return;
+  cache.put(key, '1', 21600);
+  try {
+    const props = Drive.Files.get(fileId, { supportsAllDrives: true, fields: 'properties' }).properties || {};
+    const seconds = props[PROBE_PROPERTY_KEYS.Duration];
+    const assets = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIDEO_SHEET_NAME);
+    const row = assets ? rowOfFile_(assets, fileId) : 0;
+    if (row && seconds !== undefined) {
+      const col = VIDEO_DRIVE_HEADERS.indexOf('Duration') + 1;
+      assets.getRange(row, col).setValue(durationDays_(seconds)).setNumberFormat(durationFormat_());
+    }
+    const inbox = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Video Inbox');
+    const inboxRow = inbox ? rowOfFile_(inbox, fileId) : 0;
+    if (inboxRow) {
+      // Probed again into its row, and validated again with the new length.
+      runCloudRunJob_(probeJob_(), { env: { FILE_IDS: fileId, REQUESTED_BY: Session.getEffectiveUser().getEmail() }, taskCount: 1 });
+      inbox.getRange(inboxRow, INBOX_HEADERS.length + PROBE_HEADERS.length)
+        .setValue('Queued ' + Utilities.formatDate(new Date(), TIME_ZONE, 'yyyy-MM-dd HH:mm'));
+    } else {
+      runCloudRunJob_(probeJob_(), { env: { FILE_IDS: fileId, TARGET: 'drive', REQUESTED_BY: Session.getEffectiveUser().getEmail() }, taskCount: 1 });
+    }
+  } catch (e) {
+    console.log(`Trimmed ${fileId}, but probing it again failed: ${e.message}`);
+  }
+}
+
+/** The row (from 2) of sheet whose column A is fileId; 0 when none. */
+function rowOfFile_(sheet, fileId) {
+  const last = sheet.getLastRow();
+  if (last < 2) return 0;
+  const ids = sheet.getRange(2, 1, last - 1, 1).getDisplayValues();
+  for (let i = 0; i < ids.length; i++) if (String(ids[i][0]).trim() === fileId) return i + 2;
+  return 0;
+}
+
+/** The clip's Recipient status in Video Assets ('' for none), e.g. "Playout: Skickad …". */
+function recipientStatusOf_(fileId) {
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIDEO_SHEET_NAME);
+    const row = sheet ? rowOfFile_(sheet, fileId) : 0;
+    if (!row) return '';
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+    const col = headers.indexOf(RECIPIENT_STATUS_HEADER) + 1;
+    return col ? String(sheet.getRange(row, col).getDisplayValue()).trim() : '';
+  } catch (e) {
+    return '';
+  }
 }
 
 /** Where a file's proxy goes in the bucket, without extension: by its ID and content. */

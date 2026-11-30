@@ -25,7 +25,8 @@ function rate(ratio) {
 
 /** The ffprobe arguments that describe a file's streams and container as JSON. */
 function ffprobeArgs(input) {
-  return ['-v', 'error', '-rw_timeout', '60000000', '-print_format', 'json', '-show_streams', '-show_format', input];
+  return ['-v', 'error'].concat(/^https?:/.test(input) ? ['-rw_timeout', '60000000'] : [])
+    .concat(['-print_format', 'json', '-show_streams', '-show_format', input]);
 }
 
 /** The ffprobe arguments that count a proxy's video frames and give its first frame's time. */
@@ -89,9 +90,10 @@ function proxyArgs(input, output, source, { fontFile = '', burnIn = true } = {})
   const graph = [`[0:v:0]${video}[v]`];
   const a = source.audio;
   if (a.kind === 'merge') graph.push(`[0:a:${a.tracks[0]}][0:a:${a.tracks[1]}]amerge=inputs=2[a]`);
-  const args = ['-hide_banner', '-nostdin', '-y', '-nostats', '-progress', 'pipe:1',
-    '-reconnect', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '30', '-rw_timeout', '60000000',
-    '-i', input, '-filter_complex', graph.join(';'), '-map', '[v]'];
+  const args = ['-hide_banner', '-nostdin', '-y', '-nostats', '-progress', 'pipe:1'];
+  // Reconnecting is for reading over http (from Drive); a local file (a trimmed clip) has no such options.
+  if (/^https?:/.test(input)) args.push('-reconnect', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '30', '-rw_timeout', '60000000');
+  args.push('-i', input, '-filter_complex', graph.join(';'), '-map', '[v]');
   if (a.kind === 'merge') args.push('-map', '[a]');
   else if (a.kind !== 'none') args.push('-map', `0:a:${a.tracks[0]}`);
   args.push('-fps_mode', 'passthrough',

@@ -133,8 +133,8 @@ function runPostDeployTests() {
     return notes.length ? { warn: detail + '; ' + notes.join('; ') } : detail;
   });
 
-  // Video → Visa vald video (player.js): the job that makes proxies, which you start; its account
-  // reads the videos and writes to the bucket.
+  // Video → Visa vald video (player.js): the job that makes proxies and trims, which you start; its
+  // account reads the videos, uploads trimmed versions of them and writes to the bucket.
   check('Video proxy: Cloud Run job', function () {
     const bucket = optionalProperty_('PROXY_BUCKET', '');
     if (!bucket) return { warn: 'PROXY_BUCKET is not set, so Video → Visa vald video does not work (docs/video-proxy.md)' };
@@ -170,7 +170,8 @@ function runPostDeployTests() {
           unchecked.push(`sharing of "${f.getName()}" not checked`);
           return;
         }
-        if (driveRoleRank_(role) < driveRoleRank_('reader')) problems.push(`"${f.getName()}" is not shared with ${account} (Viewer)`);
+        // Editor (Contributor in a shared drive): a trim uploads a new version of the clip.
+        if (driveRoleRank_(role) < driveRoleRank_('writer')) problems.push(`"${f.getName()}" is not shared with ${account} as Editor (trims upload new versions)`);
       });
     } else {
       unchecked.push('sharing not checked (the job has no service account of its own)');
@@ -178,7 +179,7 @@ function runPostDeployTests() {
     if (problems.length) throw new Error(problems.join('; '));
     const last = job.latestCreatedExecution || {};
     const detail = `${cfg.name} in ${cfg.project}/${cfg.region} writes to gs://${bucket}; you may start it` +
-      (account && folders.length ? `; ${account} can read ${folders.map(function (f) { return '"' + f.getName() + '"'; }).join(' and ')}` : '') +
+      (account && folders.length ? `; ${account} can edit ${folders.map(function (f) { return '"' + f.getName() + '"'; }).join(' and ')}` : '') +
       `; ${last.createTime ? `last run ${last.createTime}${last.completionStatus ? ' ' + last.completionStatus : ''}` : 'never run'}`;
     return unchecked.length ? { warn: detail + '; ' + unchecked.join('; ') } : detail;
   });

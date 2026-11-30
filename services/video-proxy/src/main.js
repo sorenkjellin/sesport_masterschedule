@@ -1,51 +1,77 @@
-// The Cloud Run job's entry point. The Asset Manager (Video → Visa vald video) starts it with
-// FILE_ID (the Drive file) and OBJECT (where the proxy goes in the bucket, without extension).
-// It writes, in BUCKET:
-//   OBJECT.mp4   the proxy (proxy.js)
-//   OBJECT.json  its status, which the Asset Manager reads while the dialog waits:
-//                { state: 'working', percent, updated }   while it is being made (every 10 s)
-//                { state: 'done', fps, frames, start, …, updated }   once OBJECT.mp4 is there
-//                { state: 'error', message, updated }      when it failed
-// The bucket's lifecycle rule deletes both after 30 days; the next view makes them again.
+// The Cloud Run job's entry point. The Asset Manager's player (apps/video-assets/src/player.js)
+// starts it with MODE:
 //
-// Settings (environment variables): BUCKET (set when deploying), FILE_ID, OBJECT and REQUESTED_BY
-// (set per run), FONT_FILE (set in the Dockerfile).
+// proxy (default): makes the proxy of FILE_ID (proxy.js) and writes, in BUCKET:
+//   OBJECT.mp4    the proxy
+//   OBJECT.json   its status, which the Asset Manager reads while the window waits:
+//                 { state: 'working', percent, updated }     while it is being made (every 10 s)
+//                 { state: 'done', fps, frames, start, …, updated }   once OBJECT.mp4 is there
+//                 { state: 'error', message, updated }        when it failed
+//
+// trim: cuts FILE_ID to the frames IN_FRAME to OUT_FRAME (trim.js) and uploads the result as a new
+//   version of the same Drive file. Drive keeps the version before for 30 days, and its revision
+//   is stored on the file (sesport.trimmedFrom), so the trim can be undone. Then it makes the new
+//   version's proxy from the trimmed file. EXPECTED_MD5: the content the person trimmed; a file
+//   changed since is not touched.
+// undo: puts the version before the last trim back as the newest version.
+// Both write their status to OBJECT.json as above, with action 'trim' or 'undo', step, and when
+// done the new content's md5.
+//
+// The bucket's lifecycle rule deletes everything in it after 30 days.
+//
+// Settings (environment variables): BUCKET (set when deploying), MODE, FILE_ID, OBJECT,
+// REQUESTED_BY, and for trim IN_FRAME, OUT_FRAME and EXPECTED_MD5, for undo EXPECTED_MD5, and
+// RUN_ID, written in the status so the window knows it is this run's (set per run), FONT_FILE (set
+// in the Dockerfile).
 'use strict';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { makeProxy } = require('./proxy');
+const { makeProxy, runCommand, countArgs } = require('./proxy');
+const { describeForTrim, formatOf, trimArgs, INTRA } = require('./trim');
 const { googleApi, driveRelay } = require('./google');
 
 const PROGRESS_EVERY_MS = 10000;
+// The properties a trim stores on the file, so it can be undone.
+const TRIM_KEYS = ['sesport.trimmedFrom', 'sesport.trimmedFromMd5', 'sesport.trimmedFromDuration', 'sesport.trimmedAt',
+  'sesport.trimmedBy', 'sesport.trim'];
+const CONTENT_TYPES = { mov: 'video/quicktime', mp4: 'video/mp4', mxf: 'application/mxf' };
+
+/** A status writer for bucket/object: write(value) adds the time, and the run's ID when given. */
+function statusWriter(api, bucket, object, now, runId) {
+  return (value) => api.writeJson(bucket, object, Object.assign({}, value, runId ? { run: runId } : {}, { updated: now().toISOString() }));
+}
+
+/** Calls write(percent) at most every PROGRESS_EVERY_MS; a failed write is only logged. Returns { report, flush }. */
+function throttled(write) {
+  let last = 0;
+  let pending = Promise.resolve();
+  return {
+    report(fraction) {
+      if (Date.now() - last < PROGRESS_EVERY_MS) return;
+      last = Date.now();
+      const percent = Math.min(99, Math.floor(fraction * 100));
+      pending = pending.then(() => write(percent)).catch((e) => console.warn('Progress not written: ' + e.message));
+    },
+    flush: () => pending,
+  };
+}
 
 /**
  * Makes the proxy of fileId and writes it and its status to bucket/object.
- * deps: api (googleApi()), relay (driveRelay), make (makeProxy), now, tmpDir, fontFile.
+ * deps: api (googleApi()), relay (driveRelay), make (makeProxy), now, tmpDir, fontFile, source.
  */
 async function run({ fileId, bucket, object }, { api, relay = driveRelay, make = makeProxy, now = () => new Date(),
   tmpDir = os.tmpdir(), fontFile = '', source } = {}) {
-  const status = (value) => api.writeJson(bucket, object + '.json', Object.assign({}, value, { updated: now().toISOString() }));
+  const status = statusWriter(api, bucket, object + '.json', now);
   const output = path.join(tmpDir, `proxy-${process.pid}-${Date.now()}.mp4`);
   let relayed;
   try {
     await status({ state: 'working', percent: 0 });
     relayed = await relay({ fileId, source, token: api.token });
-    let last = 0;
-    let pending = Promise.resolve();
-    const info = await make({
-      input: relayed.url,
-      output,
-      fontFile,
-      onProgress: (fraction) => {
-        if (Date.now() - last < PROGRESS_EVERY_MS) return;
-        last = Date.now();
-        const percent = Math.min(99, Math.floor(fraction * 100));
-        // Progress is a courtesy: a failed write does not stop the proxy.
-        pending = pending.then(() => status({ state: 'working', percent })).catch((e) => console.warn('Progress not written: ' + e.message));
-      },
-    });
-    await pending;
+    const progress = throttled((percent) => status({ state: 'working', percent }));
+    const info = await make({ input: relayed.url, output, fontFile, onProgress: progress.report });
+    await progress.flush();
     await api.uploadFile(bucket, object + '.mp4', output, 'video/mp4');
     await status(Object.assign({ state: 'done' }, info));
     console.log(`Made gs://${bucket}/${object}.mp4: ${info.frames} frames at ${info.fps}, ${info.width}x${info.height}`);
@@ -64,12 +90,158 @@ async function run({ fileId, bucket, object }, { api, relay = driveRelay, make =
   }
 }
 
+/** Where a version's proxy goes: by the file's ID and the first 12 characters of the content's MD5. */
+function proxyObject(fileId, md5) {
+  return `proxies/${fileId}-${String(md5).slice(0, 12)}`;
+}
+
+/** A Swedish error for the Asset Manager's window, kept as the status's message. */
+class Refusal extends Error {}
+
+/**
+ * Trims fileId to the frames inFrame..outFrame and uploads it as a new version, then makes its
+ * proxy. deps as for run, plus exec (runs ffmpeg and ffprobe; tests replace it).
+ */
+async function trim({ fileId, bucket, object, inFrame, outFrame, expectedMd5, requestedBy, runId }, { api, relay = driveRelay,
+  make = makeProxy, exec = runCommand, now = () => new Date(), tmpDir = os.tmpdir(), fontFile = '', source } = {}) {
+  const status = statusWriter(api, bucket, object + '.json', now, runId);
+  let relayed;
+  let output;
+  try {
+    await status({ state: 'working', action: 'trim', step: 'trim', percent: 0 });
+    const fields = 'id,name,md5Checksum,headRevisionId,size,properties';
+    const file = await api.getFile(fileId, fields);
+    if (file.md5Checksum !== expectedMd5) {
+      throw new Refusal('Klippet har ändrats sedan fönstret öppnades. Stäng och öppna det igen.');
+    }
+    const { format, ext } = formatOf(file.name);
+    output = path.join(tmpDir, `trim-${process.pid}-${Date.now()}${ext}`);
+    relayed = await relay({ fileId, source, token: api.token });
+    const original = describeForTrim(JSON.parse(await exec('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams',
+      '-show_format', relayed.url])));
+    const count = outFrame - inFrame + 1;
+    const seconds = count / original.rate.fps;
+    console.log(`Trimming "${file.name}" (${original.codec}${INTRA.includes(original.codec) ? ', copied' : ', re-encoded'}) ` +
+      `to frames ${inFrame}–${outFrame} (${count} frames), requested by ${requestedBy || 'unknown'}`);
+    const progress = throttled((percent) => status({ state: 'working', action: 'trim', step: 'trim', percent }));
+    const read = (chunk) => {
+      const m = /out_time_(?:us|ms)=(\d+)/g;
+      let hit;
+      while ((hit = m.exec(chunk))) progress.report(Number(hit[1]) / 1e6 / seconds);
+    };
+    await exec('ffmpeg', trimArgs(relayed.url, output, original, { inFrame, outFrame, format }), { onStdout: read });
+    await progress.flush();
+    const made = JSON.parse(await exec('ffprobe', countArgs(output))).streams[0] || {};
+    if (Number(made.nb_read_packets) !== count) {
+      throw new Error(`the trimmed clip has ${made.nb_read_packets} frames, not ${count}; nothing was changed`);
+    }
+    // Once more, just before it is replaced: nobody may have changed it meanwhile.
+    const before = await api.getFile(fileId, fields);
+    if (before.md5Checksum !== expectedMd5) throw new Refusal('Klippet ändrades medan det trimmades. Ingenting har ändrats.');
+    await status({ state: 'working', action: 'trim', step: 'upload', percent: 0 });
+    const props = before.properties || {};
+    const blob = await fs.openAsBlob(output);
+    const updated = await api.uploadNewVersion(fileId, {
+      body: blob, size: blob.size, contentType: CONTENT_TYPES[format],
+      properties: {
+        'sesport.trimmedFrom': before.headRevisionId,
+        'sesport.trimmedFromMd5': before.md5Checksum,
+        'sesport.trimmedFromDuration': props['sesport.duration'] || null,
+        'sesport.trimmedAt': now().toISOString(),
+        'sesport.trimmedBy': String(requestedBy || '').slice(0, 100) || null,
+        'sesport.trim': `${inFrame}-${outFrame}`,
+        // The new length at once; the probe the Asset Manager starts afterwards writes the rest.
+        'sesport.duration': String(Math.floor(seconds + 1e-6)),
+      },
+    });
+    console.log(`Uploaded the trimmed "${file.name}" as a new version (${updated.md5Checksum}); the old one is revision ${before.headRevisionId}`);
+    // The new version's proxy, from the local file: the window can show it at once.
+    await status({ state: 'working', action: 'trim', step: 'proxy', percent: 0 });
+    try {
+      const target = proxyObject(fileId, updated.md5Checksum);
+      const proxyStatus = statusWriter(api, bucket, target + '.json', now);
+      const proxyFile = output + '.proxy.mp4';
+      try {
+        const info = await make({ input: output, output: proxyFile, fontFile });
+        await api.uploadFile(bucket, target + '.mp4', proxyFile, 'video/mp4');
+        await proxyStatus(Object.assign({ state: 'done' }, info));
+      } finally {
+        fs.rmSync(proxyFile, { force: true });
+      }
+    } catch (e) {
+      console.warn(`Trimmed, but the new proxy was not made (the window makes it when opened): ${e.message}`);
+    }
+    const done = { state: 'done', action: 'trim', md5: updated.md5Checksum, frames: count, seconds: Math.floor(seconds + 1e-6) };
+    await status(done);
+    return done;
+  } catch (e) {
+    console.error(`Failed to trim ${fileId}: ${e.message}`);
+    await failed(status, 'trim', e);
+    throw e;
+  } finally {
+    if (relayed) await relayed.close();
+    if (output) fs.rmSync(output, { force: true });
+  }
+}
+
+/** Puts the version before the last trim of fileId back as its newest version. deps: api, now. */
+async function undo({ fileId, bucket, object, expectedMd5, requestedBy, runId }, { api, now = () => new Date() } = {}) {
+  const status = statusWriter(api, bucket, object + '.json', now, runId);
+  try {
+    await status({ state: 'working', action: 'undo', step: 'upload', percent: 0 });
+    const file = await api.getFile(fileId, 'id,name,mimeType,md5Checksum,properties');
+    const props = file.properties || {};
+    const revision = props['sesport.trimmedFrom'];
+    if (!revision) throw new Refusal('Klippet har ingen trimning att ångra.');
+    if (file.md5Checksum !== expectedMd5) throw new Refusal('Klippet har ändrats sedan fönstret öppnades. Stäng och öppna det igen.');
+    let res;
+    try {
+      res = await api.downloadRevision(fileId, revision);
+    } catch (e) {
+      if (e.status === 404) throw new Refusal('Originalet finns inte längre i Drive: äldre versioner sparas i 30 dagar.');
+      throw e;
+    }
+    const size = Number(res.headers.get('content-length'));
+    if (!(size > 0)) throw new Error('Drive did not say how large the original is');
+    console.log(`Undoing the trim of "${file.name}": revision ${revision} back as the newest version, requested by ${requestedBy || 'unknown'}`);
+    const cleared = {};
+    TRIM_KEYS.forEach((k) => { cleared[k] = null; });
+    cleared['sesport.duration'] = props['sesport.trimmedFromDuration'] || null;
+    const updated = await api.uploadNewVersion(fileId, {
+      body: res.body, size, contentType: res.headers.get('content-type') || file.mimeType, properties: cleared,
+    });
+    const done = { state: 'done', action: 'undo', md5: updated.md5Checksum };
+    await status(done);
+    return done;
+  } catch (e) {
+    console.error(`Failed to undo the trim of ${fileId}: ${e.message}`);
+    await failed(status, 'undo', e);
+    throw e;
+  }
+}
+
+async function failed(status, action, e) {
+  try {
+    await status({ state: 'error', action, message: (e instanceof Refusal ? e.message : e.message).slice(0, 500), refused: e instanceof Refusal });
+  } catch (e2) {
+    console.error('Could not write the error: ' + e2.message);
+  }
+}
+
 async function main(env) {
-  const missing = ['BUCKET', 'FILE_ID', 'OBJECT'].filter((k) => !env[k]);
+  const mode = env.MODE || 'proxy';
+  const needs = { proxy: ['BUCKET', 'FILE_ID', 'OBJECT'], trim: ['BUCKET', 'FILE_ID', 'OBJECT', 'IN_FRAME', 'OUT_FRAME', 'EXPECTED_MD5'],
+    undo: ['BUCKET', 'FILE_ID', 'OBJECT', 'EXPECTED_MD5'] }[mode];
+  if (!needs) throw new Error('Unknown MODE: ' + mode);
+  const missing = needs.filter((k) => !env[k]);
   if (missing.length) throw new Error('Not set: ' + missing.join(', '));
-  console.log(`Proxy of ${env.FILE_ID} to gs://${env.BUCKET}/${env.OBJECT}, requested by ${env.REQUESTED_BY || 'unknown'}`);
-  await run({ fileId: env.FILE_ID, bucket: env.BUCKET, object: env.OBJECT },
-    { api: googleApi(), fontFile: env.FONT_FILE || '' });
+  console.log(`${mode} of ${env.FILE_ID} (status gs://${env.BUCKET}/${env.OBJECT}.json), requested by ${env.REQUESTED_BY || 'unknown'}`);
+  const args = { fileId: env.FILE_ID, bucket: env.BUCKET, object: env.OBJECT, requestedBy: env.REQUESTED_BY,
+    expectedMd5: env.EXPECTED_MD5, inFrame: Number(env.IN_FRAME), outFrame: Number(env.OUT_FRAME), runId: env.RUN_ID };
+  const deps = { api: googleApi(), fontFile: env.FONT_FILE || '' };
+  if (mode === 'trim') await trim(args, deps);
+  else if (mode === 'undo') await undo(args, deps);
+  else await run(args, deps);
 }
 
 if (require.main === module) {
@@ -79,4 +251,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { run, main };
+module.exports = { run, trim, undo, main, proxyObject, TRIM_KEYS };

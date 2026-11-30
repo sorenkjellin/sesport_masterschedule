@@ -22,10 +22,10 @@ echo "Running the job's tests..."
   exit 1
 }
 
-# FILE_ID, OBJECT and REQUESTED_BY are added by the Asset Manager for each run. One video per
-# execution. The proxy is written to the job's memory before it is uploaded (about 1 GB per hour
-# of video), hence the memory. No retries: the status in the bucket says why it failed, and the
-# next "Visa vald video" starts it again.
+# MODE, FILE_ID, OBJECT, REQUESTED_BY and so on are added by the Asset Manager for each run. One
+# video per execution. A proxy, or a trimmed clip, is written to the job's memory before it is
+# uploaded: up to 24 GB for a trim (TRIM_MAX_BYTES in player.js), hence 32 GiB, which needs 8 CPUs.
+# No retries: the status in the bucket says why it failed, and the window offers to try again.
 gcloud run jobs deploy "$JOB" \
   --project "$GCP_PROJECT" \
   --region "$REGION" \
@@ -35,8 +35,8 @@ gcloud run jobs deploy "$JOB" \
   --tasks 1 \
   --max-retries 0 \
   --task-timeout 3h \
-  --cpu 4 \
-  --memory 8Gi
+  --cpu 8 \
+  --memory 32Gi
 
 echo
 echo "Deployed. Video → Visa vald video in the Asset Manager starts it."

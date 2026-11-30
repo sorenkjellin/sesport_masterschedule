@@ -80,8 +80,8 @@ const sharedWith = (role, email = SA) => [{ type: 'user', emailAddress: email, r
 // The spreadsheet ('spreadsheet-id') and the Video folder ('VID') shared as the job needs them.
 const SHARED = {
   'spreadsheet-id': [...sharedWith('writer'), ...sharedWith('writer', PROBE_SA)],
-  VID: [...sharedWith('reader'), ...sharedWith('writer', PROBE_SA), ...sharedWith('reader', PROXY_SA)], // the probe job stores results there
-  INBOXVIDEO: [...sharedWith('writer', PROBE_SA), ...sharedWith('reader', PROXY_SA)], // the probe job stores results on the files
+  VID: [...sharedWith('reader'), ...sharedWith('writer', PROBE_SA), ...sharedWith('writer', PROXY_SA)], // the probe job stores results there; trims
+  INBOXVIDEO: [...sharedWith('writer', PROBE_SA), ...sharedWith('writer', PROXY_SA)], // the probe job stores results on the files; trims
 };
 
 
@@ -797,7 +797,7 @@ test('runPostDeployTests: the probe job checks name the job and what its account
 });
 
 test('runPostDeployTests: the probe checks fail when Inbox/Video is not shared with the probe account, or the job writes elsewhere', () => {
-  const unshared = liveProject({ sharing: Object.assign({}, SHARED, { INBOXVIDEO: [...sharedWith('reader', PROBE_SA), ...sharedWith('reader', PROXY_SA)] }) });
+  const unshared = liveProject({ sharing: Object.assign({}, SHARED, { INBOXVIDEO: [...sharedWith('reader', PROBE_SA), ...sharedWith('writer', PROXY_SA)] }) });
   assert.throws(() => unshared.runPostDeployTests(), /Post-deploy tests failed: Media probe: permissions$/);
   assert.ok(unshared.fakes.logs.some((l) => l.includes(`"Video" is not shared with ${PROBE_SA} as Editor (for media-probe)`)), 'Viewer is not enough any more');
 
@@ -1447,7 +1447,7 @@ test('a watcher run while a move is in progress is skipped, and the next one cat
 test('runPostDeployTests: the proxy checks name the job, the bucket and what its account can read', () => {
   const gas = liveProject();
   gas.runPostDeployTests();
-  assert.ok(gas.fakes.logs.some((l) => /^PASS +Video proxy: Cloud Run job +video-proxy in sesport\/europe-north1 writes to gs:\/\/proxies-bucket; you may start it; video-proxy@sesport\.iam\.gserviceaccount\.com can read "Video" and "Video"; never run$/.test(l)),
+  assert.ok(gas.fakes.logs.some((l) => /^PASS +Video proxy: Cloud Run job +video-proxy in sesport\/europe-north1 writes to gs:\/\/proxies-bucket; you may start it; video-proxy@sesport\.iam\.gserviceaccount\.com can edit "Video" and "Video"; never run$/.test(l)),
     gas.fakes.logs.join('\n'));
   assert.ok(gas.fakes.logs.some((l) => /^PASS +Video proxy: signing key +links to gs:\/\/proxies-bucket are signed and accepted$/.test(l)));
 });
@@ -1467,7 +1467,7 @@ test('runPostDeployTests: the proxy checks fail on a wrong key, another bucket, 
   assert.throws(() => elsewhere.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);
   assert.ok(elsewhere.fakes.logs.some((l) => l.includes('writes to bucket proxies-bucket, not PROXY_BUCKET other-bucket')));
 
-  const unshared = liveProject({ sharing: Object.assign({}, SHARED, { INBOXVIDEO: sharedWith('writer', PROBE_SA) }) });
-  assert.throws(() => unshared.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);
-  assert.ok(unshared.fakes.logs.some((l) => l.includes(`"Video" is not shared with ${PROXY_SA} (Viewer)`)));
+  const viewer = liveProject({ sharing: Object.assign({}, SHARED, { INBOXVIDEO: [...sharedWith('writer', PROBE_SA), ...sharedWith('reader', PROXY_SA)] }) });
+  assert.throws(() => viewer.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);
+  assert.ok(viewer.fakes.logs.some((l) => l.includes(`"Video" is not shared with ${PROXY_SA} as Editor (trims upload new versions)`)), 'Viewer is not enough for trims');
 });

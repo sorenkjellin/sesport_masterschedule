@@ -1,6 +1,7 @@
 # Plan: view and trim videos in the Asset Manager
 
-Status: phases 1 and 2 built (docs/video-proxy.md); phases 3–4 not started. Each phase is deployed and
+Status: phases 1–3 built (docs/video-proxy.md); phase 4 not started. The original is kept for
+Drive's 30 days, not forever. Each phase is deployed and
 tested before the next starts.
 
 ## The idea

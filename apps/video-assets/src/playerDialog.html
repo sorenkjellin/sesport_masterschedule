@@ -32,7 +32,21 @@
     button { font: inherit; min-width: 40px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line);
              background: #1a2340; color: var(--text); cursor: pointer; }
     button.play { min-width: 56px; background: var(--accent); border-color: var(--accent); }
-    button.save { margin-left: auto; background: var(--accent); border-color: var(--accent); }
+    .actions { margin-left: auto; display: flex; gap: 6px; }
+    button.save { background: var(--accent); border-color: var(--accent); }
+    .notice { margin-top: 6px; padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--ok); background: var(--ok-bg); }
+    .notice[hidden] { display: none; }
+    /* The confirmation before saving or undoing a trim. */
+    .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .6); display: flex; align-items: center;
+               justify-content: center; z-index: 2; }
+    .overlay[hidden] { display: none; }
+    .overlay .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px;
+                    max-width: 560px; }
+    .overlay h3 { margin: 0 0 8px; color: var(--gold); font-size: 17px; }
+    .overlay p { margin: 0 0 10px; }
+    .overlay .warn { color: var(--warn); background: var(--warn-bg); border-radius: 6px; padding: 6px 10px; }
+    .overlay .warn:empty { display: none; }
+    .overlay .row { justify-content: flex-end; margin-top: 14px; }
     button:disabled { opacity: .45; cursor: default; }
     .tc { font: bold 22px/1 "Roboto Mono", Menlo, Consolas, monospace; color: var(--gold); margin: 0 10px 0 14px;
           letter-spacing: .5px; }
@@ -83,12 +97,28 @@
       <button id="clear" title="Ta bort in- och ut-punkten (X)">Rensa</button>
       <span class="marks" id="marks"></span>
       <span class="newlength" id="newlength"></span>
-      <button class="save" id="save" disabled title="Kommer i nästa steg: då klipps originalet vid in- och ut-punkten.">Spara trim…</button>
+      <span class="actions">
+        <button id="undo" hidden title="Återställ klippet som det var före den senaste trimningen">Ångra trim…</button>
+        <button class="save" id="save" disabled title="Klipp originalet vid in- och ut-punkten">Spara trim…</button>
+      </span>
     </div>
     <div class="verdict" id="verdict"></div>
+    <div class="notice" id="notice" hidden></div>
     <div class="info">
       <span id="source"></span>
       <span class="keys"><kbd>mellanslag</kbd> spela · <kbd>←</kbd><kbd>→</kbd> en bild · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> en sekund · <kbd>Home</kbd><kbd>End</kbd> till in/ut · <kbd>I</kbd><kbd>O</kbd> sätt in/ut</span>
+    </div>
+  </div>
+
+  <div class="overlay" id="confirm" hidden>
+    <div class="box">
+      <h3 id="confirmTitle"></h3>
+      <p id="confirmText"></p>
+      <p class="warn" id="confirmWarn"></p>
+      <div class="row">
+        <button id="confirmNo">Avbryt</button>
+        <button class="save" id="confirmYes"></button>
+      </div>
     </div>
   </div>
 
@@ -105,6 +135,8 @@
     let markOut = 0;    // the last frame kept
     let stopAt = null;  // the frame playing stops on: the out point, when playing started before it
     let rules = null;   // what the profiles say about the length (lengthRules_ in player.js)
+    let fileInfo = null; // { md5, canUndo, trimmedAt, trimmedBy, trimmable, recipient } (videoProxy)
+    let pendingNotice = ''; // shown once the clip is back after a trim
     let reloadedAt = 0;
 
     // --- Waiting for the proxy -----------------------------------------------------------------
@@ -131,6 +163,7 @@
 
     function onState(r) {
       if (r.state === 'done') return play(r);
+      if (r.state === 'trimming') return followTrim('');
       if (r.state === 'error') return showError('Förhandsvisningen kunde inte göras: ' + r.message, true);
       if (r.state === 'working') {
         waiting('Gör en förhandsvisning av klippet… ' + r.percent + ' %',
@@ -142,6 +175,7 @@
       setTimeout(() => load(false), 5000);
     }
 
+    /** Shows message instead of the clip, with a button: retry (true: Försök igen), or { label, action }. */
     function showError(message, canRetry) {
       video.pause();
       video.hidden = true;
@@ -155,9 +189,9 @@
       wait.append(box);
       if (canRetry) {
         const again = document.createElement('button');
-        again.textContent = 'Försök igen';
+        again.textContent = canRetry.label || 'Försök igen';
         again.style.marginTop = '12px';
-        again.onclick = () => { waiting('Startar förhandsvisningen…', ''); load(true); };
+        again.onclick = canRetry.action || (() => { waiting('Startar förhandsvisningen…', ''); load(true); });
         wait.append(again);
       }
     }
@@ -199,7 +233,12 @@
       frames = Number(info.frames);
       start = Number(info.start) || 0;
       rules = r.rules || null;
+      fileInfo = r.file || null;
       if (first) { markIn = 0; markOut = frames - 1; }
+      $('undo').hidden = !(fileInfo && fileInfo.canUndo);
+      $('notice').hidden = !pendingNotice;
+      $('notice').textContent = pendingNotice;
+      pendingNotice = '';
       $('wait').hidden = true;
       video.hidden = false;
       $('controls').hidden = false;
@@ -324,6 +363,9 @@
           tc(frames - length) + '</span>';
       }
       $('clear').disabled = !trimmed();
+      $('save').disabled = !(trimmed() && fileInfo && fileInfo.trimmable);
+      $('save').title = fileInfo && !fileInfo.trimmable ? 'Bara .mov, .mp4 och .mxf kan trimmas här'
+        : 'Klipp originalet vid in- och ut-punkten';
       showVerdict(Math.floor(length / fps + 1e-6));
     }
 
@@ -357,6 +399,101 @@
       $('verdict').textContent = v.text;
     }
 
+    // --- Saving and undoing a trim (the job: services/video-proxy) ------------------------------
+
+    /** Hides the clip and shows what is going on. */
+    function busy(title, text, percent) {
+      video.pause();
+      video.hidden = true;
+      $('controls').hidden = true;
+      waiting(title, text || '', percent);
+    }
+
+    function confirmBox({ title, text, warnings, yes, onYes }) {
+      video.pause();
+      $('confirmTitle').textContent = title;
+      $('confirmText').textContent = text;
+      $('confirmWarn').textContent = warnings.filter(Boolean).join('\n\n');
+      $('confirmWarn').style.whiteSpace = 'pre-wrap';
+      $('confirmYes').textContent = yes;
+      $('confirm').hidden = false;
+      $('confirmYes').onclick = () => { $('confirm').hidden = true; onYes(); };
+      $('confirmNo').onclick = () => { $('confirm').hidden = true; };
+      $('confirmYes').focus();
+    }
+
+    function askSave() {
+      const length = markOut - markIn + 1;
+      const seconds = Math.floor(length / fps + 1e-6);
+      const v = verdict(seconds);
+      confirmBox({
+        title: 'Spara trimningen?',
+        text: 'Klippet ersätts av delen ' + tc(markIn) + '–' + tc(markOut) + ', ' + tc(length) + ' lång (i dag ' + tc(frames) +
+          '). Originalet finns kvar som en äldre version i Drive i 30 dagar och kan återställas med Ångra trim.',
+        warnings: [
+          fileInfo.recipient ? 'Klippet har skickats eller köats till en mottagare (' + fileInfo.recipient +
+            '). Det trimmade klippet skickas inte om av sig självt.' : '',
+          v.cls === 'bad' ? 'Den nya längden godkänns inte: ' + v.text : '',
+        ],
+        yes: 'Spara trim',
+        onYes: () => {
+          busy('Startar trimningen…', 'Jobbet startar i Cloud Run. Det tar en halv minut eller så.');
+          google.script.run.withSuccessHandler((r) => followTrim(r.run)).withFailureHandler(trimFailed)
+            .saveTrim(data.id, markIn, markOut, fileInfo.md5);
+        },
+      });
+    }
+
+    function askUndo() {
+      const when = fileInfo.trimmedAt ? ' den ' + new Date(fileInfo.trimmedAt).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' }) : '';
+      const who = fileInfo.trimmedBy ? ' av ' + fileInfo.trimmedBy : '';
+      confirmBox({
+        title: 'Ångra trimningen?',
+        text: 'Klippet återställs som det var före trimningen' + when + who + '. Den trimmade versionen finns sedan kvar som en ' +
+          'äldre version i Drive i 30 dagar.',
+        warnings: [fileInfo.recipient ? 'Klippet har skickats eller köats till en mottagare (' + fileInfo.recipient +
+          '). Originalet skickas inte om av sig självt.' : ''],
+        yes: 'Ångra trim',
+        onYes: () => {
+          busy('Startar…', 'Jobbet startar i Cloud Run. Det tar en halv minut eller så.');
+          google.script.run.withSuccessHandler((r) => followTrim(r.run)).withFailureHandler(trimFailed).undoTrim(data.id, fileInfo.md5);
+        },
+      });
+    }
+
+    const backToClip = { label: 'Tillbaka till klippet', action: () => { busy('Hämtar klippet…'); load(false); } };
+
+    function trimFailed(e) {
+      const message = String(e && e.message || e);
+      const hint = /PERMISSION_DENIED|storage|authoriz|auktoris|behörighet/i.test(message)
+        ? '\n\nÄr du inloggad på flera Google-konton? Prova i en Chrome-profil med bara ett.' : '';
+      showError(message + hint, backToClip);
+    }
+
+    /** Follows the trim (or undo) run until it is done, then shows the clip as it is now. */
+    function followTrim(run) {
+      google.script.run.withFailureHandler(trimFailed).withSuccessHandler((r) => {
+        const undoing = r.action === 'undo';
+        if (r.state === 'error') {
+          return showError((undoing ? 'Trimningen kunde inte ångras: ' : 'Klippet kunde inte trimmas: ') + r.message, backToClip);
+        }
+        if (r.state === 'done') {
+          pendingNotice = undoing ? 'Trimningen är ångrad: klippet är som före trimningen.'
+            : 'Klippet är trimmat till ' + hms(r.seconds) + '. Originalet kan återställas med Ångra trim i 30 dagar.';
+          frames = 0; // a new clip: the in and out points start over
+          current = 0;
+          busy('Hämtar det ' + (undoing ? 'återställda' : 'trimmade') + ' klippet…');
+          return load(false);
+        }
+        if (r.state === 'starting') busy('Startar…', 'Jobbet startar i Cloud Run. Det tar en halv minut eller så.');
+        else if (undoing) busy('Återställer originalet…', 'Den äldre versionen läggs tillbaka i Drive.');
+        else if (r.step === 'upload') busy('Sparar det trimmade klippet i Drive…', 'Det tar en stund för stora klipp.');
+        else if (r.step === 'proxy') busy('Gör en förhandsvisning av det trimmade klippet…', '');
+        else busy('Trimmar klippet… ' + r.percent + ' %', '', r.percent);
+        setTimeout(() => followTrim(run), 3000);
+      }).trimStatus(data.id, run);
+    }
+
     // --- Buttons and keys ----------------------------------------------------------------------
 
     const click = (id, fn) => { $(id).onclick = () => { fn(); $(id).blur(); }; };
@@ -371,9 +508,15 @@
     click('setIn', setIn);
     click('setOut', setOut);
     click('clear', clearMarks);
+    click('save', askSave);
+    click('undo', askUndo);
     $('scrub').addEventListener('input', () => seek(Number($('scrub').value)));
 
     window.addEventListener('keydown', (e) => {
+      if (!$('confirm').hidden) {
+        if (e.key === 'Escape') { e.preventDefault(); $('confirm').hidden = true; }
+        return;
+      }
       if ($('controls').hidden || e.metaKey || e.ctrlKey || e.altKey) return;
       const keys = {
         ' ': toggle,

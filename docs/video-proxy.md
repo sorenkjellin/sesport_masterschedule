@@ -1,14 +1,13 @@
-# Viewing videos in the Asset Manager (Video → Visa vald video)
+# Viewing and trimming videos in the Asset Manager (Video → Visa vald video)
 
 Select a row in **Video Assets** or **Video Inbox** and choose **Video → Visa vald video**. A
-window plays the clip frame by frame, with its timecode, frame number and length, and in and out
-points can be set to see the new length. Nothing is changed. These are phases 1 and 2 of
-view-and-trim (docs/video-trim-plan.md).
+window plays the clip frame by frame, with its timecode, frame number and length. Set in and out
+points to see the new length, and **Spara trim** to cut the clip. **Ångra trim** puts it back as it
+was, for 30 days. These are phases 1–3 of view-and-trim (docs/video-trim-plan.md).
 
 ## Setting in and out points
 
-The second row of buttons marks the part of the clip to keep. Nothing is saved yet: saving the trim
-is the next phase.
+The second row of buttons marks the part of the clip to keep.
 
 - **Sätt in** (I) and **Sätt ut** (O): the first and the last frame kept, at the frame shown. The kept
   part is marked on the bar.
@@ -27,6 +26,56 @@ is the next phase.
     from its stored probe results) are compared.
   - The rules are the Video Profiles tab's Min duration and Max duration, in whole seconds, as the
     sheet validates. So the untrimmed clip gets the same answer as in Video Inbox.
+
+## Saving the trim
+
+**Spara trim…** asks first. It shows the part kept and its length, and warns:
+- when the clip has been sent or queued to a recipient (its Recipient status in Video Assets); the
+  trimmed clip is not sent again by itself;
+- when the new length passes no profile.
+
+Then the window shows how far the job has come ("Trimmar klippet… 40 %", "Sparar det trimmade
+klippet i Drive…", "Gör en förhandsvisning…"), and finally the trimmed clip, with a line saying it is
+trimmed.
+
+**What happens to the file**
+- The trimmed clip is uploaded as a **new version of the same Drive file**. Its ID, name, folder,
+  links and row stay the same.
+- **The original stays as the older version for 30 days** (Drive's Manage versions), then Drive
+  deletes it.
+- The file remembers its trim, as Drive properties:
+  - `sesport.trimmedFrom`: the older version's revision;
+  - `sesport.trimmedAt`, `sesport.trimmedBy` and `sesport.trim` (the frames kept).
+- Afterwards the clip is probed again, so its stored results match the new clip, and its
+  **Duration** in Video Assets is updated at once. A clip in Video Inbox is probed into its row, and
+  validated again.
+
+**How it is cut**
+- **ProRes and other formats where every frame stands alone** (DNxHD/HR, …) are cut without
+  re-encoding. That is exact to the frame and lossless: the frames are the original's, byte for
+  byte.
+- **H.264 and H.265 are re-encoded**, since a cut without it could only start at a keyframe. They get
+  the original's profile, pixel format, bitrate and field order, and the frames are exactly the ones
+  picked.
+- **PCM audio** (as in ProRes clips) is written again, exact to the sample and lossless. Other audio
+  is copied, exact to about 20 ms.
+- **The container stays the same.** Only .mov, .mp4 and .mxf can be trimmed. The start timecode
+  moves with the in point.
+- **At most 24 GB.** The trimmed clip is held in the job's memory before it is uploaded, so the
+  window refuses a trim whose result would be larger than that.
+
+**Safety**
+- Nothing is changed if the clip was changed since the window was opened, or while it was being
+  trimmed.
+- A clip cannot be trimmed twice at once. Someone who opens it during a trim sees the trim's
+  progress.
+
+## Undoing a trim
+
+**Ångra trim…** appears on a trimmed clip. It asks first, then puts the version before the last
+trim back as the newest version. The trimmed one stays as an older version for 30 days. After 30
+days, Drive has deleted the original, and the window says so. Undo goes back one trim: after two
+trims, it brings back the clip as it was after the first.
 
 ## How it works
 
@@ -64,8 +113,11 @@ The bucket deletes proxies after **30 days**, and the next view makes them again
   access to the bucket.
 - **The key's secret** is kept in the Script Properties. It is never in code, in the repo, in the
   sheet or in a chat.
-- **Starting the job** is done by the person who opens a clip that has no proxy yet. They need the
-  role "Cloud Run Jobs Executor With Overrides" on the job, as for the probe job.
+- **Starting the job** is done by the person who opens a clip that has no proxy yet, or who saves
+  or undoes a trim. They need the role "Cloud Run Jobs Executor With Overrides" on the job, as for
+  the probe job.
+- **The job's own account**, `video-proxy`, reads the clips, uploads trimmed versions and writes to
+  the bucket. It is the only one that changes files.
 
 ## One-time setup
 
@@ -89,7 +141,8 @@ All in the Cloud project of the DMC and probe jobs (DMC_GCP_PROJECT), in the com
    ```
 
    In Drive, share **the Video folder** (VIDEO_FOLDER_ID) and **Inbox/Video** with
-   `video-proxy@PROJECT.iam.gserviceaccount.com` as **Viewer**.
+   `video-proxy@PROJECT.iam.gserviceaccount.com` as **Editor** (Contributor in a shared drive),
+   so that trims can upload new versions.
 
 3. **The account the links are signed with, and its key.** Let it read the bucket, and nothing else:
 

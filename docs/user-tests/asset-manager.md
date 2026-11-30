@@ -115,7 +115,32 @@ Set it up first (docs/video-proxy.md).
 - [ ] **43. The profiles.** Trim a clip below and above a profile's Max duration. *Expect:* green
       "Längden … godkänns för: …" while it fits, red "För lång …" naming the longest allowed when it
       does not; the untrimmed clip agrees with the sheet's validation.
-- [ ] **44. Spara trim…** *Expect:* greyed out (it comes in the next phase).
+
+### Saving and undoing a trim
+
+Use clips you can spare.
+
+- [ ] **44. Spara trim… without points.** *Expect:* greyed out; with an in or out point set, it
+      can be clicked.
+- [ ] **45. Trim a ProRes clip.** *Expect:*
+      - a question naming the part kept and its length;
+      - then "Trimmar klippet…", "Sparar…", "Gör en förhandsvisning…";
+      - then the trimmed clip, whose first frame is the old in point (the burnt-in timecode
+        restarts at 00:00:00:00, and the picture matches), with a green line saying it is trimmed.
+- [ ] **46. In Drive** (Manage versions). *Expect:* two versions, the older one the original; the
+      file's ID, name and folder unchanged.
+- [ ] **47. In the sheet.** *Expect:* Duration in Video Assets updated at once; a clip in Video Inbox
+      is probed again and validated.
+- [ ] **48. Trim an H.264 MP4.** *Expect:* the same, and it plays everywhere it played before.
+- [ ] **49. A clip sent to Playout.** *Expect:* the question warns that the trimmed clip is not sent
+      again by itself.
+- [ ] **50. Ångra trim…** *Expect:* a question, then the original back (its length and picture), and
+      Drive has three versions.
+- [ ] **51. Changed meanwhile.** Open a clip, upload a new version of it in Drive, then Spara trim.
+      *Expect:* "Klippet har ändrats sedan fönstret öppnades", and nothing changed.
+- [ ] **52. Close the window during a trim, and open the clip again.** *Expect:* the window shows the
+      trim's progress, then the trimmed clip.
+- [ ] 👥 **53. A colleague trims a clip.** *Expect:* it works; Ångra trim names who trimmed it.
 
 ## Other users 👥
 

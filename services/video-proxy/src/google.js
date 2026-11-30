@@ -1,4 +1,4 @@
-// Drive and Cloud Storage for the proxy job, over their REST APIs as the job's service account,
+// Drive and Cloud Storage for the proxy and trim job, over their REST APIs as the job's service account,
 // without a client library (as in services/media-probe/src/google.js).
 //
 // ffmpeg reads the original through a small relay on 127.0.0.1 (driveRelay), which forwards each
@@ -11,8 +11,11 @@ const fs = require('node:fs');
 const { Readable } = require('node:stream');
 
 const DRIVE = 'https://www.googleapis.com/drive/v3/files/';
+const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files/';
 const STORAGE_UPLOAD = 'https://storage.googleapis.com/upload/storage/v1/b/';
-const SCOPES = ['https://www.googleapis.com/auth/drive.readonly', 'https://www.googleapis.com/auth/devstorage.read_write'];
+// Drive with write access: a trim uploads a new version of the clip. What the job may touch is still
+// decided by what is shared with its service account.
+const SCOPES = ['https://www.googleapis.com/auth/drive', 'https://www.googleapis.com/auth/devstorage.read_write'];
 const METADATA_TOKEN = 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token';
 
 /** An access token for the job's service account (the metadata server renews them before they expire). */
@@ -92,7 +95,51 @@ function googleApi(options = {}) {
     await upload(bucket, object, JSON.stringify(value), 'application/json');
   }
 
-  return { token, uploadFile, writeJson };
+  async function call(url, init = {}) {
+    const headers = Object.assign({}, init.headers, { Authorization: 'Bearer ' + (await token()) });
+    const res = await fetchFn(url, Object.assign({}, init, { headers }));
+    if (!res.ok) {
+      const error = new Error(`${init.method || 'GET'} ${url.split('?')[0]} failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+      error.status = res.status;
+      throw error;
+    }
+    return res;
+  }
+
+  /** A Drive file's metadata (fields, e.g. 'id,name,md5Checksum,headRevisionId,properties'). */
+  async function getFile(fileId, fields) {
+    const res = await call(DRIVE + encodeURIComponent(fileId) + '?supportsAllDrives=true&fields=' + encodeURIComponent(fields));
+    return res.json();
+  }
+
+  /**
+   * Uploads body (a Blob, or a web ReadableStream of size bytes) as a new version of a Drive file,
+   * and sets properties on it (a value null removes one) in the same request. Drive keeps the
+   * version before as an older version (Manage versions) for 30 days. Returns the file's fields.
+   */
+  async function uploadNewVersion(fileId, { body, size, contentType, properties, fields = 'id,md5Checksum,headRevisionId,size' }) {
+    const start = await call(DRIVE_UPLOAD + encodeURIComponent(fileId) + '?uploadType=resumable&supportsAllDrives=true&fields=' +
+      encodeURIComponent(fields), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': contentType,
+        'X-Upload-Content-Length': String(size) },
+      body: JSON.stringify({ properties: properties || {} }),
+    });
+    const session = start.headers.get('location');
+    if (!session) throw new Error('Drive gave no upload address');
+    const init = { method: 'PUT', headers: { 'Content-Length': String(size), 'Content-Type': contentType }, body };
+    if (typeof body.getReader === 'function') init.duplex = 'half'; // a stream
+    const res = await fetchFn(session, init);
+    if (!res.ok) throw new Error(`Uploading the new version failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+    return res.json();
+  }
+
+  /** An older version's content as a fetch response (body and content-length); throws with status 404 when it is gone. */
+  async function downloadRevision(fileId, revisionId) {
+    return call(DRIVE + encodeURIComponent(fileId) + '/revisions/' + encodeURIComponent(revisionId) + '?alt=media');
+  }
+
+  return { token, uploadFile, writeJson, getFile, uploadNewVersion, downloadRevision };
 }
 
 module.exports = { googleApi, driveRelay, driveDownloadUrl };
