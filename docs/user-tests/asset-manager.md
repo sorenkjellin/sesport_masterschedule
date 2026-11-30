@@ -77,15 +77,15 @@ DMC is staffed.
 
 Set it up first (docs/video-proxy.md).
 
-- [ ] **30. Outside the video tabs,** or on the header row. *Expect:* "Välj ett klipp från någon av
+- [x] **30. Outside the video tabs,** or on the header row. *Expect:* "Välj ett klipp från någon av
       videoflikarna."
-- [ ] **31. A clip seen for the first time.** *Expect:* "Startar förhandsvisningen…", then "Gör en
+- [x] **31. A clip seen for the first time.** *Expect:* "Startar förhandsvisningen…", then "Gör en
       förhandsvisning av klippet… n %", then the clip plays. Note how long it took and how long the clip is.
-- [ ] **32. The same clip again.** *Expect:* it plays within seconds.
-- [ ] **33. Frame by frame.** Step with ← and → in a few places, also near the end. *Expect:* the
+- [x] **32. The same clip again.** *Expect:* it plays within seconds.
+- [x] **33. Frame by frame.** Step with ← and → in a few places, also near the end. *Expect:* the
       window's timecode and frame number always match the ones burnt into the picture, and every
       step moves exactly one frame.
-- [ ] **34. Scrubbing and jumping.** Drag the bar; Shift+←/→, Home, End. *Expect:* quick, and the
+- [x] **34. Scrubbing and jumping.** Drag the bar; Shift+←/→, Home, End. *Expect:* quick, and the
       timecodes still match.
 - [ ] **35. Formats:** a ProRes MOV, an MXF, an H.264 MP4, an interlaced clip, and one at 29.97 or
       50 fps. *Expect:* all play; the length matches Duration in the sheet; the information line
