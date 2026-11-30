@@ -85,7 +85,7 @@ Set the key first (docs/text-check.md). Use rows dated today or later.
 - [x] **The summary** after the last suggestion. *Expect:* "Kontrollerade 10 texter och uppdaterade 1."
 - [x] **No errors.** Run it again when all is handled. *Expect:* "Inga fel hittades".
 - [x] 👥 **A colleague runs it, also while your window is open.** *Expect:* "pågår redan", with Ta över.
-- [ ] 👥 **Signed in to several Google accounts,** the seSPORT one not first. *Expect:* if it fails,
+- [x] 👥 **Signed in to several Google accounts,** the seSPORT one not first. *Expect:* if it fails,
       the message ends with the hint about several Google accounts.
 
 ## Data → Förhandsgranska EPG
