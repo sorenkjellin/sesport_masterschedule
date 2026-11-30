@@ -106,8 +106,12 @@ Set it up first (docs/video-proxy.md).
       beside it.
 - [ ] **41. In after out, or out before in.** *Expect:* the other point moves to the clip's end or
       start.
-- [ ] **42. Till in, Till ut** (Shift+I, Shift+O), **Spela in–ut** (P) and **Rensa** (X). *Expect:*
-      playing stops on the out point; Rensa removes both points.
+- [ ] **42. ⏮ and ⏭ with points set.** *Expect:* they go to the in and out points; pressed again
+      there, to the clip's first and last frame. Stepping and scrubbing still reach before the in
+      point and after the out point.
+- [ ] **42b. Play with an out point.** Play from before it. *Expect:* it stops on the out point. Press
+      play again there, or from after it. *Expect:* it plays on to the end, or until stopped.
+- [ ] **42c. Rensa** (X). *Expect:* both points go, and ⏮ ⏭ go to the clip's start and end again.
 - [ ] **43. The profiles.** Trim a clip below and above a profile's Max duration. *Expect:* green
       "Längden … godkänns för: …" while it fits, red "För lång …" naming the longest allowed when it
       does not; the untrimmed clip agrees with the sheet's validation.

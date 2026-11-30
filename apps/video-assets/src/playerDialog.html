@@ -65,13 +65,13 @@
       <input type="range" id="scrub" min="0" max="0" value="0" step="1">
     </div>
     <div class="row">
-      <button data-go="first" title="Första bilden (Home)">⏮</button>
+      <button data-go="first" title="Till in-punkten, eller första bilden (Home)">⏮</button>
       <button data-go="-second" title="En sekund bakåt (Shift+←)">−1 s</button>
       <button data-go="-frame" title="En bild bakåt (←)">◀ 1</button>
       <button class="play" id="play" title="Spela/pausa (mellanslag)">▶</button>
       <button data-go="+frame" title="En bild framåt (→)">1 ▶</button>
       <button data-go="+second" title="En sekund framåt (Shift+→)">+1 s</button>
-      <button data-go="last" title="Sista bilden (End)">⏭</button>
+      <button data-go="last" title="Till ut-punkten, eller sista bilden (End)">⏭</button>
       <button id="mute" title="Ljud av/på (M)">🔊</button>
       <span class="tc" id="tc">00:00:00:00</span>
       <span class="frame" id="frame"></span>
@@ -80,9 +80,6 @@
     <div class="row">
       <button id="setIn" title="Sätt in-punkten på bilden som visas (I)">Sätt in</button>
       <button id="setOut" title="Sätt ut-punkten på bilden som visas (O)">Sätt ut</button>
-      <button id="toIn" title="Gå till in-punkten (Shift+I)">Till in</button>
-      <button id="toOut" title="Gå till ut-punkten (Shift+O)">Till ut</button>
-      <button id="playRange" title="Spela från in till ut (P)">Spela in–ut</button>
       <button id="clear" title="Ta bort in- och ut-punkten (X)">Rensa</button>
       <span class="marks" id="marks"></span>
       <span class="newlength" id="newlength"></span>
@@ -91,7 +88,7 @@
     <div class="verdict" id="verdict"></div>
     <div class="info">
       <span id="source"></span>
-      <span class="keys"><kbd>mellanslag</kbd> spela · <kbd>←</kbd><kbd>→</kbd> en bild · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> en sekund · <kbd>I</kbd><kbd>O</kbd> in/ut · <kbd>P</kbd> spela in–ut</span>
+      <span class="keys"><kbd>mellanslag</kbd> spela · <kbd>←</kbd><kbd>→</kbd> en bild · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> en sekund · <kbd>Home</kbd><kbd>End</kbd> till in/ut · <kbd>I</kbd><kbd>O</kbd> sätt in/ut</span>
     </div>
   </div>
 
@@ -106,7 +103,7 @@
     let current = 0;    // the frame shown
     let markIn = 0;     // the first frame kept
     let markOut = 0;    // the last frame kept
-    let rangePlay = false;
+    let stopAt = null;  // the frame playing stops on: the out point, when playing started before it
     let rules = null;   // what the profiles say about the length (lengthRules_ in player.js)
     let reloadedAt = 0;
 
@@ -236,11 +233,12 @@
     }
 
     // The frame actually on screen, from the browser's per-frame callback (Chrome); else from
-    // the playing time. Playing in–out stops at the out point.
+    // the playing time. Playing stops on the out point (see toggle).
     function onShown(n) {
-      if (rangePlay && n >= markOut) {
-        rangePlay = false;
-        seek(markOut);
+      if (stopAt !== null && n >= stopAt) {
+        const at = stopAt;
+        stopAt = null;
+        seek(at);
         return;
       }
       show(n);
@@ -256,7 +254,7 @@
     }
 
     video.addEventListener('play', () => { $('play').textContent = '❚❚'; });
-    video.addEventListener('pause', () => { $('play').textContent = '▶'; rangePlay = false; });
+    video.addEventListener('pause', () => { $('play').textContent = '▶'; stopAt = null; });
     // A link works for an hour: when it has run out, get a new one and stay on the same frame.
     video.addEventListener('error', () => {
       if (Date.now() - reloadedAt < 15000) return showError('Klippet kunde inte spelas upp.', true);
@@ -264,19 +262,25 @@
       load(false);
     });
 
+    // Play stops on the out point when it starts before it; started on or after it, it plays to
+    // the end of the clip (or until stopped). At the last frame, it starts again from the in point.
     function toggle() {
       if (video.paused) {
-        if (current >= frames - 1) seek(0);
+        if (current >= frames - 1) seek(markIn);
+        const stop = markOut < frames - 1 && current < markOut ? markOut : null;
         video.play();
+        stopAt = stop; // after play(): the pause before it clears stopAt
       } else {
         video.pause();
       }
     }
 
+    // ⏮ and ⏭ (Home, End) go to the in and out points once they are set, and to the clip's first and
+    // last frame when they are not, or when already there. Stepping and the bar go anywhere.
     function go(where) {
-      const step = { first: -Infinity, last: Infinity, '-frame': -1, '+frame': 1, '-second': -base, '+second': base }[where];
-      if (step === -Infinity) return seek(0);
-      if (step === Infinity) return seek(frames - 1);
+      if (where === 'first') return seek(markIn > 0 && current !== markIn ? markIn : 0);
+      if (where === 'last') return seek(markOut < frames - 1 && current !== markOut ? markOut : frames - 1);
+      const step = { '-frame': -1, '+frame': 1, '-second': -base, '+second': base }[where];
       seek(current + step);
     }
 
@@ -302,12 +306,6 @@
       showMarks();
     }
 
-    function playRange() {
-      seek(markIn);
-      rangePlay = true;
-      video.play();
-    }
-
     const trimmed = () => markIn > 0 || markOut < frames - 1;
 
     function showMarks() {
@@ -325,7 +323,7 @@
         $('newlength').innerHTML = 'Ny längd <b class="mono">' + tc(length) + '</b><span class="delta mono">−' +
           tc(frames - length) + '</span>';
       }
-      ['toIn', 'toOut', 'playRange', 'clear'].forEach((id) => { $(id).disabled = !trimmed(); });
+      $('clear').disabled = !trimmed();
       showVerdict(Math.floor(length / fps + 1e-6));
     }
 
@@ -372,9 +370,6 @@
     });
     click('setIn', setIn);
     click('setOut', setOut);
-    click('toIn', () => seek(markIn));
-    click('toOut', () => seek(markOut));
-    click('playRange', playRange);
     click('clear', clearMarks);
     $('scrub').addEventListener('input', () => seek(Number($('scrub').value)));
 
@@ -390,9 +385,6 @@
         End: () => go('last'),
         i: setIn,
         o: setOut,
-        I: () => seek(markIn),
-        O: () => seek(markOut),
-        p: () => (trimmed() ? playRange() : toggle()),
         x: clearMarks,
       };
       const action = keys[e.key] || keys[e.key.toLowerCase()];

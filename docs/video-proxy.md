@@ -12,8 +12,12 @@ is the next phase.
 
 - **Sätt in** (I) and **Sätt ut** (O): the first and the last frame kept, at the frame shown. The kept
   part is marked on the bar.
-- **Till in**, **Till ut** (Shift+I, Shift+O), **Spela in–ut** (P), which stops at the out point, and
-  **Rensa** (X).
+- **⏮ and ⏭** (Home, End) go to the in and out points once they are set. Pressed again there, or
+  with no points set, they go to the clip's first and last frame. Stepping and the bar go anywhere,
+  also before the in point and after the out point.
+- **Play** stops on the out point when it starts before it. Started on or after the out point, it
+  plays to the end of the clip, or until stopped.
+- **Rensa** (X) removes both points.
 - **Ny längd**: from the in point to the out point, both frames included, as a timecode, with how
   much is cut beside it.
 - **The profiles.** Below, in green, the profiles the new length passes, e.g. "Längden 0:29:12
