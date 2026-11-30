@@ -100,8 +100,9 @@
 
     function failed(e) {
       const message = String(e && e.message || e);
-      // What google.script.run says when the browser's first account is not the spreadsheet's.
-      const hint = /PERMISSION_DENIED|storage/i.test(message)
+      // What google.script.run says when the browser's first account is not the spreadsheet's
+      // ("Authorization is required…", in English or Swedish).
+      const hint = /PERMISSION_DENIED|storage|authoriz|auktoris|behörighet/i.test(message)
         ? '\n\nÄr du inloggad på flera Google-konton? Prova i en Chrome-profil med bara ett.' : '';
       finish('Något gick fel: ' + message + hint, true);
     }

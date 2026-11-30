@@ -137,6 +137,14 @@
       (data.warnings ? ', ' + data.warnings + ' med varningar' : ', inga varningar') + ' (bilder kontrolleras när de visas).';
     $('onlyWarned').onchange = render;
 
+    // The error message, plus a hint when google.script.run ran as the browser's default account
+    // instead of the one that has the spreadsheet open.
+    function accountHint(e) {
+      const message = String(e && e.message || e);
+      return message + (/PERMISSION_DENIED|storage|authoriz|auktoris|behörighet/i.test(message)
+        ? '\n\nÄr du inloggad på flera Google-konton? Prova i en Chrome-profil med bara ett.' : '');
+    }
+
     // Two clicks: the first asks, the second sends.
     let armed = null;
     $('send').onclick = () => {
@@ -153,7 +161,7 @@
       google.script.run
         .withSuccessHandler((to) => { button.textContent = 'Skickat till ' + to; })
         .withFailureHandler((e) => { button.disabled = false; armed = null; button.className = 'send';
-          button.textContent = 'Skicka till Simply…'; alert('Kunde inte skicka: ' + (e && e.message || e)); })
+          button.textContent = 'Skicka till Simply…'; alert('Kunde inte skicka: ' + accountHint(e)); })
         .sendEpgFromPreview();
     };
     render();
