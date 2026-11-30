@@ -1,0 +1,13 @@
+{
+  "name": "video-proxy",
+  "private": true,
+  "description": "Cloud Run job: makes a small H.264 proxy of a video in Google Drive, with the same frames and a burnt-in timecode, for the Asset Manager's player",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

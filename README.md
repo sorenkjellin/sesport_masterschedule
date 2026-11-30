@@ -26,13 +26,16 @@ services/
                          (started from Video Assets; see docs/dmc-transfer.md)
   media-probe/           Cloud Run job probing the videos in Inbox/Video with ffprobe
                          (started from the Asset Manager; see docs/media-probe.md)
+  video-proxy/           Cloud Run job making small H.264 proxies that the Asset Manager's player
+                         plays (Video → Visa vald video; see docs/video-proxy.md)
 docs/                    setup guides: dmc-transfer, media-probe, video-validation, inbox-actions,
-                         text-check
+                         text-check, video-proxy; video-trim-plan (view and trim, in phases)
   user-tests/            checklists of what to test by hand, one per spreadsheet
 scripts/
   push.sh                test and deploy an app
   pull.sh                fetch browser-editor changes back into an app's src/
   deploy-dmc-transfer.sh test and deploy the DMC transfer job to Cloud Run
+  deploy-video-proxy.sh  test and deploy the video proxy job to Cloud Run
   deploy-media-probe.sh  test and deploy the media probe job to Cloud Run
 .github/workflows/       runs the unit tests on every push to GitHub
 ```

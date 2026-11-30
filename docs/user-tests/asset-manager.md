@@ -73,6 +73,32 @@ DMC is staffed.
       goes, and the file is in the shared drive's trash (restorable for 30 days).
 - [ ] ⏸ **26. The old test file.** Ask DMC to delete "TEST ONLY - FAKE COMMERCIAL - TEST.mp4".
 
+## Video → Visa vald video
+
+Set it up first (docs/video-proxy.md).
+
+- [ ] **30. Outside the video tabs,** or on the header row. *Expect:* "Välj ett klipp från någon av
+      videoflikarna."
+- [ ] **31. A clip seen for the first time.** *Expect:* "Startar förhandsvisningen…", then "Gör en
+      förhandsvisning av klippet… n %", then the clip plays. Note how long it took and how long the clip is.
+- [ ] **32. The same clip again.** *Expect:* it plays within seconds.
+- [ ] **33. Frame by frame.** Step with ← and → in a few places, also near the end. *Expect:* the
+      window's timecode and frame number always match the ones burnt into the picture, and every
+      step moves exactly one frame.
+- [ ] **34. Scrubbing and jumping.** Drag the bar; Shift+←/→, Home, End. *Expect:* quick, and the
+      timecodes still match.
+- [ ] **35. Formats:** a ProRes MOV, an MXF, an H.264 MP4, an interlaced clip, and one at 29.97 or
+      50 fps. *Expect:* all play; the length matches Duration in the sheet; the information line
+      names the right codec, size and frame rate.
+- [ ] **36. Sound.** *Expect:* sound plays (from 8 × mono clips too: tracks 1 and 2), and M turns it
+      off and on.
+- [ ] **37. A new version** of a clip (Drive: Manage versions). *Expect:* a new proxy is made, and it
+      shows the new content.
+- [ ] **38. Left open for more than an hour,** then played or stepped. *Expect:* it goes on, on the
+      same frame.
+- [ ] 👥 **39. A colleague views a clip.** *Expect:* it works; if not, the message says which role
+      they need.
+
 ## Other users 👥
 
 - [ ] **27. A colleague picks a folder in Action.** *Expect:* the move works (it runs with the

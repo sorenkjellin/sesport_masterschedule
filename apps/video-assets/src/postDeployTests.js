@@ -14,7 +14,8 @@ function runPostDeployTests() {
   check('Script Properties', function () {
     return scriptPropertiesCheck_(
       ['VIDEO_FOLDER_ID', 'IMAGES_FOLDER_ID', 'DMC_GCP_PROJECT', 'WATCH_FOLDER_ID', 'WATCH_RECIPIENTS'],
-      ['DMC_REGION', 'DMC_JOB', 'PROBE_JOB', 'WATCH_SUBJECT_PREFIX', 'WATCH_RUN_AS'],
+      ['DMC_REGION', 'DMC_JOB', 'PROBE_JOB', 'WATCH_SUBJECT_PREFIX', 'WATCH_RUN_AS',
+        'PROXY_BUCKET', 'PROXY_KEY_ID', 'PROXY_KEY_SECRET', 'PROXY_JOB'],
       [DRIVE_WATCH_STATE_KEY, VALIDATION_STATE_KEY]);
   });
 
@@ -130,6 +131,69 @@ function runPostDeployTests() {
       (production ? ` and edit "${production.getName()}"` : '');
     const notes = access.unchecked.map(function (name) { return `sharing of "${name}" not checked`; });
     return notes.length ? { warn: detail + '; ' + notes.join('; ') } : detail;
+  });
+
+  // Video → Visa vald video (player.js): the job that makes proxies, which you start; its account
+  // reads the videos and writes to the bucket.
+  check('Video proxy: Cloud Run job', function () {
+    const bucket = optionalProperty_('PROXY_BUCKET', '');
+    if (!bucket) return { warn: 'PROXY_BUCKET is not set, so Video → Visa vald video does not work (docs/video-proxy.md)' };
+    const cfg = proxyJob_();
+    const job = getCloudRunJob_(cfg);
+    const container = ((job.template && job.template.template && job.template.template.containers) || [])[0] || {};
+    const env = {};
+    (container.env || []).forEach(function (e) { env[e.name] = e.value; });
+    if (env.BUCKET !== bucket) {
+      throw new Error(`job ${cfg.name} writes to bucket ${env.BUCKET || '(none)'}, not PROXY_BUCKET ${bucket}; ` +
+        'set BUCKET in services/video-proxy/job.env and run scripts/deploy-video-proxy.sh');
+    }
+    const problems = [];
+    if (cloudRunJobPermissions_(cfg, ['run.jobs.runWithOverrides']).indexOf('run.jobs.runWithOverrides') < 0) {
+      problems.push(`${Session.getEffectiveUser().getEmail()} may not start the job; grant roles/run.jobsExecutorWithOverrides on ${cfg.name}`);
+    }
+    const account = (job.template && job.template.template && job.template.template.serviceAccount) || '';
+    const folders = [];
+    try {
+      folders.push(DriveApp.getFolderById(requiredProperty_('VIDEO_FOLDER_ID')));
+    } catch (e) { /* reported by "Drive: Video folder" */ }
+    try {
+      const found = DriveApp.getFolderById(requiredProperty_('WATCH_FOLDER_ID')).getFoldersByName('Video');
+      if (found.hasNext()) folders.push(found.next());
+    } catch (e) { /* reported by "Drive: watched asset folder" */ }
+    const unchecked = [];
+    if (account) {
+      folders.forEach(function (f) {
+        let role;
+        try {
+          role = driveRoleOf_(f.getId(), account);
+        } catch (e) {
+          unchecked.push(`sharing of "${f.getName()}" not checked`);
+          return;
+        }
+        if (driveRoleRank_(role) < driveRoleRank_('reader')) problems.push(`"${f.getName()}" is not shared with ${account} (Viewer)`);
+      });
+    } else {
+      unchecked.push('sharing not checked (the job has no service account of its own)');
+    }
+    if (problems.length) throw new Error(problems.join('; '));
+    const last = job.latestCreatedExecution || {};
+    const detail = `${cfg.name} in ${cfg.project}/${cfg.region} writes to gs://${bucket}; you may start it` +
+      (account && folders.length ? `; ${account} can read ${folders.map(function (f) { return '"' + f.getName() + '"'; }).join(' and ')}` : '') +
+      `; ${last.createTime ? `last run ${last.createTime}${last.completionStatus ? ' ' + last.completionStatus : ''}` : 'never run'}`;
+    return unchecked.length ? { warn: detail + '; ' + unchecked.join('; ') } : detail;
+  });
+
+  // The key the player's links are signed with: reading a status that is not there must give "not
+  // found" (404), which takes a valid signature and permission to read the bucket.
+  check('Video proxy: signing key', function () {
+    const missing = ['PROXY_BUCKET', 'PROXY_KEY_ID', 'PROXY_KEY_SECRET'].filter(function (k) { return !optionalProperty_(k, ''); });
+    if (missing.length) return { warn: `not set: ${missing.join(', ')}, so Video → Visa vald video does not work (docs/video-proxy.md)` };
+    const cfg = proxyConfig_();
+    const res = UrlFetchApp.fetch(signedStorageUrl_(cfg, 'GET', 'proxies/post-deploy-check.json', 300, new Date()),
+      { muteHttpExceptions: true });
+    const code = res.getResponseCode();
+    if (code !== 404 && code !== 200) throw new Error(storageErrorText_(code, res.getContentText(), cfg.bucket));
+    return `links to gs://${cfg.bucket} are signed and accepted`;
   });
 
   check('Video Profiles', function () {

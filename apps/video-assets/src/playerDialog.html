@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <base target="_blank">
+  <style>
+    :root { --bg: #0b1020; --panel: #070b17; --line: #2a3350; --text: #e8ecf5; --muted: #a9b2c7;
+            --gold: #f5c842; --accent: #1a73e8; --warn: #ffb4a8; --warn-bg: #3a1d1d; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 Roboto, Arial, sans-serif;
+           display: flex; flex-direction: column; }
+    .stage { flex: 1; min-height: 0; background: #000; display: flex; align-items: center; justify-content: center; }
+    video { max-width: 100%; max-height: 100%; display: block; }
+    .wait { text-align: center; color: var(--muted); max-width: 520px; padding: 20px; }
+    .wait b { display: block; color: var(--text); font-size: 16px; margin-bottom: 8px; }
+    .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 14px auto 0; width: 320px; }
+    .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .5s; }
+    .error { color: var(--warn); background: var(--warn-bg); border-radius: 6px; padding: 10px 14px; white-space: pre-wrap;
+             text-align: left; }
+    .controls { background: var(--panel); border-top: 1px solid var(--line); padding: 8px 16px 10px; }
+    input[type=range] { width: 100%; margin: 0 0 8px; accent-color: var(--gold); }
+    .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    button { font: inherit; min-width: 40px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line);
+             background: #1a2340; color: var(--text); cursor: pointer; }
+    button.play { min-width: 56px; background: var(--accent); border-color: var(--accent); }
+    button:disabled { opacity: .5; cursor: default; }
+    .tc { font: bold 22px/1 "Roboto Mono", Menlo, Consolas, monospace; color: var(--gold); margin: 0 10px 0 14px;
+          letter-spacing: .5px; }
+    .frame, .length { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .length { margin-left: auto; }
+    .length b { color: var(--text); font-family: "Roboto Mono", Menlo, Consolas, monospace; }
+    .info { color: var(--muted); font-size: 12px; margin-top: 6px; display: flex; gap: 16px; flex-wrap: wrap; }
+    .info .keys { margin-left: auto; }
+    kbd { font: 11px Menlo, Consolas, monospace; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="wait" id="wait"><b>Hämtar klippet…</b></div>
+    <video id="video" preload="auto" playsinline hidden></video>
+  </div>
+  <div class="controls" id="controls" hidden>
+    <input type="range" id="scrub" min="0" max="0" value="0" step="1">
+    <div class="row">
+      <button data-go="first" title="Första bilden (Home)">⏮</button>
+      <button data-go="-second" title="En sekund bakåt (Shift+←)">−1 s</button>
+      <button data-go="-frame" title="En bild bakåt (←)">◀ 1</button>
+      <button class="play" id="play" title="Spela/pausa (mellanslag)">▶</button>
+      <button data-go="+frame" title="En bild framåt (→)">1 ▶</button>
+      <button data-go="+second" title="En sekund framåt (Shift+→)">+1 s</button>
+      <button data-go="last" title="Sista bilden (End)">⏭</button>
+      <button id="mute" title="Ljud av/på (M)">🔊</button>
+      <span class="tc" id="tc">00:00:00:00</span>
+      <span class="frame" id="frame"></span>
+      <span class="length">Längd <b id="length"></b></span>
+    </div>
+    <div class="info">
+      <span id="source"></span>
+      <span class="keys"><kbd>mellanslag</kbd> spela/pausa · <kbd>←</kbd><kbd>→</kbd> en bild · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> en sekund · <kbd>Home</kbd><kbd>End</kbd></span>
+    </div>
+  </div>
+
+  <script>
+    const data = <?!= data ?>;
+    const $ = (id) => document.getElementById(id);
+    const video = $('video');
+    let fps = 25;       // frames per second (e.g. 30000/1001)
+    let base = 25;      // the timecode's frames per second: fps rounded, as the burnt-in timecode counts
+    let frames = 0;     // how many frames the clip has
+    let start = 0;      // the time of the first frame in the proxy
+    let current = 0;    // the frame shown
+    let reloadedAt = 0;
+
+    // --- Waiting for the proxy -----------------------------------------------------------------
+
+    function load(retry) {
+      google.script.run.withSuccessHandler(onState).withFailureHandler(failed).videoProxy(data.id, Boolean(retry));
+    }
+
+    function waiting(title, text, percent) {
+      const wait = $('wait');
+      wait.hidden = false;
+      wait.innerHTML = '';
+      const b = document.createElement('b');
+      b.textContent = title;
+      wait.append(b, document.createTextNode(text));
+      if (percent !== undefined) {
+        const bar = document.createElement('div');
+        bar.className = 'bar';
+        bar.innerHTML = '<i></i>';
+        bar.firstChild.style.width = Math.max(2, percent) + '%';
+        wait.append(bar);
+      }
+    }
+
+    function onState(r) {
+      if (r.state === 'done') return play(r);
+      if (r.state === 'error') return showError('Förhandsvisningen kunde inte göras: ' + r.message, true);
+      if (r.state === 'working') {
+        waiting('Gör en förhandsvisning av klippet… ' + r.percent + ' %',
+          'Första gången ett klipp öppnas görs en förhandsvisning som webbläsaren kan spela. Sedan går det fort.', r.percent);
+      } else {
+        waiting('Startar förhandsvisningen…',
+          'Första gången ett klipp öppnas görs en förhandsvisning som webbläsaren kan spela. Det tar en stund.', 0);
+      }
+      setTimeout(() => load(false), 5000);
+    }
+
+    function showError(message, canRetry) {
+      video.pause();
+      $('stage').querySelector('video').hidden = true;
+      $('controls').hidden = true;
+      const wait = $('wait');
+      wait.hidden = false;
+      wait.innerHTML = '';
+      const box = document.createElement('div');
+      box.className = 'error';
+      box.textContent = message;
+      wait.append(box);
+      if (canRetry) {
+        const again = document.createElement('button');
+        again.textContent = 'Försök igen';
+        again.style.marginTop = '12px';
+        again.onclick = () => { waiting('Startar förhandsvisningen…', ''); load(true); };
+        wait.append(again);
+      }
+    }
+
+    function failed(e) {
+      const message = String(e && e.message || e);
+      // What google.script.run says when the browser's first account is not the spreadsheet's.
+      const hint = /PERMISSION_DENIED|storage|authoriz|auktoris|behörighet/i.test(message)
+        ? '\n\nÄr du inloggad på flera Google-konton? Prova i en Chrome-profil med bara ett.' : '';
+      showError('Något gick fel: ' + message + hint, true);
+    }
+
+    // --- Playing -------------------------------------------------------------------------------
+
+    const pad = (n) => String(n).padStart(2, '0');
+    /** Frame n as hh:mm:ss:ff, counted as the burnt-in timecode counts (base frames a second). */
+    function tc(n) {
+      const s = Math.floor(n / base);
+      return pad(Math.floor(s / 3600)) + ':' + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60) + ':' + pad(n % base);
+    }
+    const clamp = (n) => Math.max(0, Math.min(frames - 1, n));
+    /** The frame at a time in the proxy. */
+    const frameAt = (t) => clamp(Math.round((t - start) * fps));
+    const number = (n) => n.toLocaleString('sv-SE');
+
+    function prettyCodec(codec) {
+      return String(codec || '').replace(/^prores\b/i, 'ProRes').replace(/^h264\b/i, 'H.264').replace(/^hevc\b/i, 'H.265')
+        .replace(/^mpeg2video\b/i, 'MPEG-2');
+    }
+
+    function play(r) {
+      const info = r.info;
+      const [n, d] = String(info.fps).split('/').map(Number);
+      fps = n / (d || 1);
+      base = Math.max(1, Math.round(fps));
+      frames = Number(info.frames);
+      start = Number(info.start) || 0;
+      $('wait').hidden = true;
+      video.hidden = false;
+      $('controls').hidden = false;
+      $('scrub').max = frames - 1;
+      $('length').textContent = tc(frames);
+      const src = info.source || {};
+      $('source').textContent = [prettyCodec(src.codec), src.width && src.height ? src.width + '×' + src.height : '',
+        String(Number(fps.toFixed(3))).replace('.', ',') + ' bilder/s', number(frames) + ' bilder',
+        'förhandsvisning ' + info.width + '×' + info.height].filter(Boolean).join(' · ');
+      const keep = current;
+      video.src = r.url;
+      video.addEventListener('loadedmetadata', () => { if (keep) seek(keep); }, { once: true });
+      show(keep);
+      document.body.focus();
+    }
+
+    function show(n) {
+      current = n;
+      $('tc').textContent = tc(n);
+      $('frame').textContent = 'bild ' + number(n);
+      $('scrub').value = n;
+    }
+
+    /** Shows frame n: seeks to the middle of it, so rounding cannot land on its neighbour. */
+    function seek(n) {
+      n = clamp(n);
+      if (!video.paused) video.pause();
+      show(n);
+      video.currentTime = start + (n + 0.5) / fps;
+    }
+
+    // The frame actually on screen, from the browser's per-frame callback (Chrome); else from
+    // the playing time.
+    if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+      const onFrame = (now, meta) => {
+        if (!video.seeking) show(frameAt(meta.mediaTime));
+        video.requestVideoFrameCallback(onFrame);
+      };
+      video.requestVideoFrameCallback(onFrame);
+    } else {
+      video.addEventListener('timeupdate', () => { if (!video.paused) show(frameAt(video.currentTime)); });
+    }
+
+    video.addEventListener('play', () => { $('play').textContent = '❚❚'; });
+    video.addEventListener('pause', () => { $('play').textContent = '▶'; });
+    // A link works for an hour: when it has run out, get a new one and stay on the same frame.
+    video.addEventListener('error', () => {
+      if (Date.now() - reloadedAt < 15000) return showError('Klippet kunde inte spelas upp.', true);
+      reloadedAt = Date.now();
+      load(false);
+    });
+
+    function toggle() {
+      if (video.paused) {
+        if (current >= frames - 1) seek(0);
+        video.play();
+      } else {
+        video.pause();
+      }
+    }
+
+    function go(where) {
+      const step = { first: -Infinity, last: Infinity, '-frame': -1, '+frame': 1, '-second': -base, '+second': base }[where];
+      if (step === -Infinity) return seek(0);
+      if (step === Infinity) return seek(frames - 1);
+      seek(current + step);
+    }
+
+    document.querySelectorAll('[data-go]').forEach((b) => {
+      b.onclick = () => { go(b.dataset.go); b.blur(); };
+    });
+    $('play').onclick = () => { toggle(); $('play').blur(); };
+    $('mute').onclick = () => {
+      video.muted = !video.muted;
+      $('mute').textContent = video.muted ? '🔇' : '🔊';
+      $('mute').blur();
+    };
+    $('scrub').addEventListener('input', () => seek(Number($('scrub').value)));
+
+    window.addEventListener('keydown', (e) => {
+      if ($('controls').hidden) return;
+      const keys = {
+        ' ': () => toggle(),
+        k: () => toggle(),
+        m: () => $('mute').click(),
+        ArrowLeft: () => go(e.shiftKey ? '-second' : '-frame'),
+        ArrowRight: () => go(e.shiftKey ? '+second' : '+frame'),
+        Home: () => go('first'),
+        End: () => go('last'),
+      };
+      const action = keys[e.key] || keys[e.key.toLowerCase()];
+      if (!action) return;
+      e.preventDefault();
+      action();
+    }, true);
+
+    document.body.tabIndex = -1;
+    load(false);
+  </script>
+</body>
+</html>

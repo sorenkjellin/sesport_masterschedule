@@ -1,0 +1,229 @@
+// Video → Visa vald video: plays the video on the selected row of Video Assets or Video Inbox in a
+// dialog (playerDialog.html), frame by frame, with its timecode. Phase 1 of view-and-trim
+// (docs/video-trim-plan.md); nothing is changed.
+//
+// Chrome cannot play ProRes or MXF, so the dialog plays a proxy: a small H.264 copy with exactly
+// the same frames, made by the Cloud Run job video-proxy (services/video-proxy) and kept in a
+// Cloud Storage bucket for 30 days. The first time a video is opened the job makes its proxy, and
+// the dialog waits, showing how far it has come.
+//
+// The proxy is named by the Drive file ID and its content's MD5, so a new version of a video gets a
+// new proxy. Next to it, <name>.json holds its status (written by the job). This script reads that
+// status, and the dialog plays the proxy, through links signed with an HMAC key of an account that
+// may only read the bucket, so the people using the dialog need no access to the bucket.
+//
+// Script Properties: PROXY_BUCKET (the bucket), PROXY_KEY_ID and PROXY_KEY_SECRET (the HMAC key),
+// PROXY_JOB (optional, default video-proxy). The job is in the DMC job's project and region
+// (DMC_GCP_PROJECT, DMC_REGION). See docs/video-proxy.md.
+
+// The tabs a clip can be picked from; column A is its Drive file ID and B its name in both.
+const PLAYER_SHEETS = ['Video Assets', 'Video Inbox'];
+const PICK_A_CLIP = 'Välj ett klipp från någon av videoflikarna.';
+// How long a status may go without news before the job is taken to have died (it writes every 10 s).
+const PROXY_STALE_MS = 3 * 60 * 1000;
+// After starting the job, how long to wait for its first status before starting it again.
+const PROXY_START_SECONDS = 5 * 60;
+// How long a signed link works.
+const PROXY_LINK_SECONDS = 3600;
+
+/** The Cloud Run job that makes proxies (the `job` argument of the Cloud Run API in lib.js). */
+function proxyJob_() {
+  return {
+    project: requiredProperty_('DMC_GCP_PROJECT'),
+    region: optionalProperty_('DMC_REGION', 'europe-north1'),
+    name: optionalProperty_('PROXY_JOB', 'video-proxy'),
+  };
+}
+
+/** The proxy job's settings, the bucket and the key; throws naming what is not set. */
+function proxyConfig_() {
+  return {
+    job: proxyJob_(),
+    bucket: requiredProperty_('PROXY_BUCKET'),
+    keyId: requiredProperty_('PROXY_KEY_ID'),
+    secret: requiredProperty_('PROXY_KEY_SECRET'),
+  };
+}
+
+/** Menu: Video → Visa vald video. */
+function showSelectedVideo() {
+  const ui = SpreadsheetApp.getUi();
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  const pick = selectedVideo_(sheet, sheet.getActiveRange());
+  if (pick.error) {
+    ui.alert('Visa video', pick.error, ui.ButtonSet.OK);
+    return;
+  }
+  const template = HtmlService.createTemplateFromFile('playerDialog');
+  template.data = JSON.stringify({ id: pick.id, name: pick.name }).replace(/</g, '\\u003c');
+  ui.showModalDialog(template.evaluate().setWidth(1100).setHeight(760), pick.name);
+}
+
+/**
+ * The clip on range's first row of sheet: { id, name }, or { error } (in Swedish) when sheet is not
+ * a video tab, the row is not a clip, or the file is not a video or is gone.
+ */
+function selectedVideo_(sheet, range) {
+  if (PLAYER_SHEETS.indexOf(sheet.getName()) < 0 || !range) return { error: PICK_A_CLIP };
+  const row = range.getRow();
+  if (row < 2 || row > sheet.getLastRow()) return { error: PICK_A_CLIP };
+  const cells = sheet.getRange(row, 1, 1, 2).getDisplayValues()[0];
+  const id = String(cells[0]).trim();
+  const name = String(cells[1]).trim() || id;
+  if (!id) return { error: PICK_A_CLIP };
+  let mimeType;
+  try {
+    mimeType = DriveApp.getFileById(id).getMimeType();
+  } catch (e) {
+    return { error: `"${name}" finns inte längre i Drive. Uppdatera listan.` };
+  }
+  if (!isVideoFile_(mimeType)) return { error: `"${name}" är ingen video.` };
+  return { id: id, name: name };
+}
+
+/**
+ * Called by the dialog, again and again while it waits. Returns the proxy's state:
+ *   { state: 'done', url, info }       play url (signed for an hour); info as the job wrote it
+ *   { state: 'working', percent }      being made
+ *   { state: 'starting' }              the job was started and has not reported yet
+ *   { state: 'error', message }        it failed; call again with retry true to try again
+ */
+function videoProxy(fileId, retry) {
+  const cfg = proxyConfig_();
+  const file = Drive.Files.get(fileId, { supportsAllDrives: true, fields: 'id,name,mimeType,md5Checksum,size,modifiedTime' });
+  if (!isVideoFile_(file.mimeType)) throw new Error(`"${file.name}" är ingen video.`);
+  const object = proxyObject_(file);
+  const status = readProxyStatus_(cfg, object);
+  const now = Date.now();
+  if (status && status.state === 'done') {
+    return { state: 'done', url: signedStorageUrl_(cfg, 'GET', object + '.mp4', PROXY_LINK_SECONDS, new Date(now)), info: status };
+  }
+  if (status && status.state === 'working' && now - Date.parse(status.updated) < PROXY_STALE_MS) {
+    return { state: 'working', percent: Number(status.percent) || 0 };
+  }
+  if (status && status.state === 'error' && !retry) return { state: 'error', message: String(status.message || '') };
+  return startProxy_(cfg, file, object, Boolean(retry));
+}
+
+/**
+ * Starts the job for file unless it was started in the last PROXY_START_SECONDS (by anyone): two
+ * people opening a new video at once start it once. retry: start it even so.
+ */
+function startProxy_(cfg, file, object, retry) {
+  const cache = CacheService.getScriptCache();
+  const key = 'proxy-start:' + object;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    if (cache.get(key) && !retry) return { state: 'starting' };
+    try {
+      runCloudRunJob_(cfg.job, {
+        env: { FILE_ID: file.id, OBJECT: object, REQUESTED_BY: Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail() },
+      });
+    } catch (e) {
+      if (/\b403\b|PERMISSION_DENIED/.test(e.message)) {
+        throw new Error(`Du får inte starta jobbet som gör förhandsvisningar. Be en administratör ge dig rollen ` +
+          `"Cloud Run Jobs Executor With Overrides" på jobbet ${cfg.job.name}.`);
+      }
+      throw e;
+    }
+    cache.put(key, '1', PROXY_START_SECONDS);
+  } finally {
+    lock.releaseLock();
+  }
+  console.log(`Started ${cfg.job.name} for "${file.name}" (${file.id}) -> ${object}`);
+  return { state: 'starting' };
+}
+
+/** Where a file's proxy goes in the bucket, without extension: by its ID and content. */
+function proxyObject_(file) {
+  const version = file.md5Checksum ? String(file.md5Checksum).slice(0, 12)
+    : String(file.size || 0) + '-' + String(file.modifiedTime || '').replace(/\D/g, '');
+  return 'proxies/' + file.id + '-' + version;
+}
+
+/** The status the job wrote for object (see services/video-proxy/src/main.js); null when none. */
+function readProxyStatus_(cfg, object) {
+  const res = UrlFetchApp.fetch(signedStorageUrl_(cfg, 'GET', object + '.json', 300, new Date()), { muteHttpExceptions: true });
+  const code = res.getResponseCode();
+  if (code === 404) return null;
+  if (code !== 200) throw new Error(storageErrorText_(code, res.getContentText(), cfg.bucket));
+  return JSON.parse(res.getContentText());
+}
+
+/** A Cloud Storage error as a sentence for the dialog. */
+function storageErrorText_(code, body, bucket) {
+  const reason = (/<Code>([^<]+)<\/Code>/.exec(body) || [])[1] || String(body).slice(0, 200);
+  if (reason === 'SignatureDoesNotMatch' || reason === 'InvalidAccessKeyId') {
+    return `Nyckeln till förhandsvisningarna (PROXY_KEY_ID, PROXY_KEY_SECRET) stämmer inte: ${reason}.`;
+  }
+  if (code === 403) return `Nyckeln får inte läsa bucketen ${bucket} (${reason}).`;
+  return `Cloud Storage svarade ${code}: ${reason}`;
+}
+
+// --- Signed links (Cloud Storage V4 signing with an HMAC key) ---------------------------------------
+// https://cloud.google.com/storage/docs/access-control/signing-urls-manually. The scheme is AWS
+// Signature V4 with Google's names; the tests check it against AWS's published example.
+
+const GCS_SIGNING = {
+  host: 'storage.googleapis.com', algorithm: 'GOOG4-HMAC-SHA256', keyPrefix: 'GOOG4', request: 'goog4_request',
+  region: 'auto', service: 'storage', paramPrefix: 'X-Goog-',
+};
+
+/** A link to bucket/object in Cloud Storage that works for seconds from now, for method. */
+function signedStorageUrl_(cfg, method, object, seconds, now) {
+  return signedUrlV4_(GCS_SIGNING, {
+    method: method, host: GCS_SIGNING.host, path: '/' + cfg.bucket + '/' + object,
+    keyId: cfg.keyId, secret: cfg.secret, seconds: seconds, now: now,
+  });
+}
+
+/**
+ * A V4 query-string signed URL. scheme: GCS_SIGNING (or AWS's names, in the tests). o: { method,
+ * host, path (not yet encoded), keyId, secret, seconds, now }. Only the host header is signed.
+ */
+function signedUrlV4_(scheme, o) {
+  const p = scheme.paramPrefix;
+  const stamp = o.now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''); // 20261130T101500Z
+  const day = stamp.slice(0, 8);
+  const scope = [day, scheme.region, scheme.service, scheme.request].join('/');
+  const params = {};
+  params[p + 'Algorithm'] = scheme.algorithm;
+  params[p + 'Credential'] = o.keyId + '/' + scope;
+  params[p + 'Date'] = stamp;
+  params[p + 'Expires'] = String(o.seconds);
+  params[p + 'SignedHeaders'] = 'host';
+  const query = Object.keys(params).sort().map(function (k) {
+    return uriEncode_(k) + '=' + uriEncode_(params[k]);
+  }).join('&');
+  const path = o.path.split('/').map(uriEncode_).join('/');
+  const canonical = [o.method, path, query, 'host:' + o.host, '', 'host', 'UNSIGNED-PAYLOAD'].join('\n');
+  const toSign = [scheme.algorithm, stamp, scope, sha256Hex_(asciiBytes_(canonical))].join('\n');
+  let key = hmacSha256_(asciiBytes_(scheme.keyPrefix + o.secret), day);
+  [scheme.region, scheme.service, scheme.request].forEach(function (part) { key = hmacSha256_(key, part); });
+  const signature = hmacSha256_(key, toSign).map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+  return 'https://' + o.host + path + '?' + query + '&' + p + 'Signature=' + signature;
+}
+
+/** HMAC-SHA256 of text with key (bytes), as Apps Script's signed bytes. */
+function hmacSha256_(key, text) {
+  return Utilities.computeHmacSha256Signature(asciiBytes_(text), key);
+}
+
+/** The bytes of an ASCII text (everything signed here is ASCII). */
+function asciiBytes_(text) {
+  const bytes = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c > 127) throw new Error('Not ASCII: ' + text);
+    bytes.push(c);
+  }
+  return bytes;
+}
+
+/** Percent-encodes all but A–Z a–z 0–9 - . _ ~ (RFC 3986), as V4 signing wants. */
+function uriEncode_(text) {
+  return encodeURIComponent(text).replace(/[!'()*]/g, function (c) {
+    return '%' + c.charCodeAt(0).toString(16).toUpperCase();
+  });
+}

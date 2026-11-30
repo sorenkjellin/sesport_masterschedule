@@ -1,0 +1,172 @@
+// Unit tests for Video → Visa vald video (player.js). Run with: npm test
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { load, scriptsIn, FakeSheet, fakeSpreadsheet, fakeFolder } = require('../../../tests/harness');
+
+const FILES = ['lib/lib.js', ...scriptsIn('apps/video-assets/src')];
+const PROPS = { DMC_GCP_PROJECT: 'sesport', PROXY_BUCKET: 'proxies-bucket', PROXY_KEY_ID: 'GOOG1EKEY', PROXY_KEY_SECRET: 'c2VjcmV0' };
+
+// --- Signed links -----------------------------------------------------------------------------
+
+test('V4 signing gives AWS\'s published example signature (the same scheme as Cloud Storage\'s)', () => {
+  // docs.aws.amazon.com/AmazonS3/latest/API/sigv4-query-string-auth.html
+  const gas = load(FILES);
+  const url = gas.signedUrlV4_({ algorithm: 'AWS4-HMAC-SHA256', keyPrefix: 'AWS4', request: 'aws4_request', region: 'us-east-1',
+    service: 's3', paramPrefix: 'X-Amz-' }, {
+    method: 'GET', host: 'examplebucket.s3.amazonaws.com', path: '/test.txt', keyId: 'AKIAIOSFODNN7EXAMPLE',
+    secret: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', seconds: 86400, now: new Date('2013-05-24T00:00:00Z'),
+  });
+  assert.equal(url, 'https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256' +
+    '&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z' +
+    '&X-Amz-Expires=86400&X-Amz-SignedHeaders=host' +
+    '&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404');
+});
+
+test('a Cloud Storage link: path style, Google\'s names, and only the given time', () => {
+  const gas = load(FILES, { properties: PROPS });
+  const url = gas.signedStorageUrl_(gas.proxyConfig_(), 'GET', 'proxies/F-abc.mp4', 3600, new Date('2026-11-30T10:15:30.123Z'));
+  assert.match(url, /^https:\/\/storage\.googleapis\.com\/proxies-bucket\/proxies\/F-abc\.mp4\?X-Goog-Algorithm=GOOG4-HMAC-SHA256&X-Goog-Credential=GOOG1EKEY%2F20261130%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261130T101530Z&X-Goog-Expires=3600&X-Goog-SignedHeaders=host&X-Goog-Signature=[0-9a-f]{64}$/);
+  assert.ok(!url.includes(PROPS.PROXY_KEY_SECRET), 'never the secret');
+});
+
+// --- Picking the clip -------------------------------------------------------------------------
+
+const VIDEO = { id: 'vid1', name: 'Mål.mov', mimeType: 'video/quicktime' };
+const MXF = { id: 'mxf1', name: 'a.mxf', mimeType: 'application/mxf' };
+const TEXT = { id: 'txt1', name: 'notes.txt', mimeType: 'text/plain' };
+
+function project({ sheetName = 'Video Assets', rows = [['vid1', 'Mål.mov'], ['txt1', 'notes.txt'], ['gone', 'gone.mov'], ['', '']], props = PROPS,
+  fetch, files = {}, runCode = 200 } = {}) {
+  const sheet = new FakeSheet(sheetName, [['Drive file ID', 'Name'], ...rows]);
+  const ss = fakeSpreadsheet([sheet]);
+  const alerts = [];
+  const dialogs = [];
+  const started = [];
+  const cache = {};
+  const ui = { ButtonSet: { OK: 'OK' }, alert: (title, text) => alerts.push({ title, text }),
+    showModalDialog: (html, title) => dialogs.push({ html, title }) };
+  const driveFiles = Object.assign({
+    vid1: { id: 'vid1', name: 'Mål.mov', mimeType: 'video/quicktime', md5Checksum: '0123456789abcdef0123', size: '100' },
+    mxf1: { id: 'mxf1', name: 'a.mxf', mimeType: 'application/mxf', size: '5', modifiedTime: '2026-11-30T10:00:00.000Z' },
+    txt1: { id: 'txt1', name: 'notes.txt', mimeType: 'text/plain' },
+  }, files);
+  const gas = load(FILES, {
+    properties: props,
+    spreadsheet: ss,
+    folders: { VID: fakeFolder({ id: 'VID', name: 'Video', files: [VIDEO, MXF, TEXT] }) },
+    fetch: (url, options) => {
+      if (url.endsWith(':run')) {
+        started.push(JSON.parse(options.payload));
+        return runCode === 200 ? { code: 200, body: { metadata: { name: 'executions/e1' } } } : { code: runCode, body: 'PERMISSION_DENIED' };
+      }
+      if (fetch) return fetch(url, options);
+      return { code: 404, body: '<Error><Code>NoSuchKey</Code></Error>' };
+    },
+    globals: {
+      SpreadsheetApp: { getActiveSpreadsheet: () => ss, getActive: () => ss, getUi: () => ui },
+      Drive: { Files: { get: (id) => { if (!driveFiles[id]) throw new Error('File not found: ' + id); return driveFiles[id]; } } },
+      CacheService: { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => { cache[k] = v; } }) },
+      HtmlService: { createTemplateFromFile: (name) => ({ name, evaluate() { const t = this; return { setWidth() { return this; }, setHeight() { return this; }, template: t }; } }) },
+    },
+  });
+  ss.getActiveSheet = () => sheet;
+  return { gas, sheet, alerts, dialogs, started, cache };
+}
+
+test('outside the video tabs, or on a row that is no clip, the menu says to pick a clip', () => {
+  const other = project({ sheetName: 'Video Profiles' });
+  other.sheet.getActiveRange = () => other.sheet.getRange(2, 1);
+  other.gas.showSelectedVideo();
+  assert.deepEqual(other.alerts, [{ title: 'Visa video', text: 'Välj ett klipp från någon av videoflikarna.' }]);
+  assert.equal(other.dialogs.length, 0);
+
+  const { gas, sheet } = project();
+  const pick = (row) => gas.selectedVideo_(sheet, sheet.getRange(row, 1)).error;
+  assert.equal(pick(1), 'Välj ett klipp från någon av videoflikarna.', 'the header row');
+  assert.equal(pick(5), 'Välj ett klipp från någon av videoflikarna.', 'an empty row');
+  assert.equal(pick(9), 'Välj ett klipp från någon av videoflikarna.', 'below the list');
+  assert.equal(pick(3), '"notes.txt" är ingen video.');
+  assert.equal(pick(4), '"gone.mov" finns inte längre i Drive. Uppdatera listan.');
+});
+
+test('a clip in Video Assets or Video Inbox opens the player with its ID and name', () => {
+  for (const sheetName of ['Video Assets', 'Video Inbox']) {
+    const { gas, sheet, alerts, dialogs } = project({ sheetName });
+    sheet.getActiveRange = () => sheet.getRange(2, 3); // any cell on the row
+    gas.showSelectedVideo();
+    assert.deepEqual(alerts, []);
+    assert.equal(dialogs.length, 1);
+    assert.equal(dialogs[0].title, 'Mål.mov');
+    assert.equal(dialogs[0].html.template.name, 'playerDialog');
+    assert.deepEqual(JSON.parse(dialogs[0].html.template.data), { id: 'vid1', name: 'Mål.mov' });
+  }
+});
+
+// --- The proxy's state ------------------------------------------------------------------------
+
+/** Answers reading the status of the proxy with status (an object), or 404 for none. */
+const statusFetch = (status, seen = []) => (url) => {
+  seen.push(url);
+  if (!status) return { code: 404, body: '<Error><Code>NoSuchKey</Code></Error>' };
+  return { code: 200, body: status };
+};
+
+test('a proxy that is there: a signed link to it, and what the job wrote about it', () => {
+  const seen = [];
+  const info = { state: 'done', fps: '25/1', frames: 1500, start: 0, width: 1280, height: 720, updated: '2026-11-30T10:00:00Z' };
+  const { gas, started } = project({ fetch: statusFetch(info, seen) });
+  const r = gas.videoProxy('vid1');
+  assert.equal(r.state, 'done');
+  assert.match(r.url, /^https:\/\/storage\.googleapis\.com\/proxies-bucket\/proxies\/vid1-0123456789ab\.mp4\?.*X-Goog-Expires=3600&/);
+  assert.deepEqual(JSON.parse(JSON.stringify(r.info)), info);
+  assert.match(seen[0], /\/proxies-bucket\/proxies\/vid1-0123456789ab\.json\?.*X-Goog-Expires=300&/, 'the status, by ID and content');
+  assert.equal(started.length, 0);
+});
+
+test('no proxy yet: the job is started once, however many ask, with the file and where to put it', () => {
+  const { gas, started } = project();
+  assert.deepEqual(JSON.parse(JSON.stringify(gas.videoProxy('vid1'))), { state: 'starting' });
+  assert.deepEqual(JSON.parse(JSON.stringify(gas.videoProxy('vid1'))), { state: 'starting' });
+  assert.equal(started.length, 1);
+  const env = Object.fromEntries(started[0].overrides.containerOverrides[0].env.map((e) => [e.name, e.value]));
+  assert.deepEqual(env, { FILE_ID: 'vid1', OBJECT: 'proxies/vid1-0123456789ab', REQUESTED_BY: 'user@example.com' });
+});
+
+test('an MXF without an MD5 is named by its size and modified time', () => {
+  const { gas, started } = project();
+  gas.videoProxy('mxf1');
+  assert.equal(started[0].overrides.containerOverrides[0].env.find((e) => e.name === 'OBJECT').value, 'proxies/mxf1-5-20261130100000000');
+});
+
+test('being made: how far it has come; a status gone quiet means the job died, and it is started again', () => {
+  const fresh = new Date(Date.now() - 20000).toISOString();
+  const working = project({ fetch: statusFetch({ state: 'working', percent: 42, updated: fresh }) });
+  assert.deepEqual(JSON.parse(JSON.stringify(working.gas.videoProxy('vid1'))), { state: 'working', percent: 42 });
+  assert.equal(working.started.length, 0);
+
+  const old = new Date(Date.now() - 4 * 60000).toISOString();
+  const stale = project({ fetch: statusFetch({ state: 'working', percent: 42, updated: old }) });
+  assert.equal(stale.gas.videoProxy('vid1').state, 'starting');
+  assert.equal(stale.started.length, 1);
+});
+
+test('a failed proxy: the reason, until the dialog asks to try again', () => {
+  const failed = project({ fetch: statusFetch({ state: 'error', message: 'ffmpeg failed (1): Invalid data', updated: '2026-11-30T10:00:00Z' }) });
+  assert.deepEqual(JSON.parse(JSON.stringify(failed.gas.videoProxy('vid1'))), { state: 'error', message: 'ffmpeg failed (1): Invalid data' });
+  assert.equal(failed.started.length, 0);
+  failed.cache['proxy-start:proxies/vid1-0123456789ab'] = '1'; // started a minute ago
+  assert.equal(failed.gas.videoProxy('vid1', true).state, 'starting');
+  assert.equal(failed.started.length, 1, 'try again starts it even so');
+});
+
+test('the errors say what to do: a wrong key, no right to start the job, not a video', () => {
+  const badKey = project({ fetch: () => ({ code: 403, body: '<Error><Code>SignatureDoesNotMatch</Code></Error>' }) });
+  assert.throws(() => badKey.gas.videoProxy('vid1'), /PROXY_KEY_ID, PROXY_KEY_SECRET\) stämmer inte: SignatureDoesNotMatch/);
+  const noRole = project({ runCode: 403 });
+  assert.throws(() => noRole.gas.videoProxy('vid1'), /Du får inte starta jobbet som gör förhandsvisningar\. .*"Cloud Run Jobs Executor With Overrides" på jobbet video-proxy/);
+  const text = project();
+  assert.throws(() => text.gas.videoProxy('txt1'), /"notes\.txt" är ingen video/);
+  const unset = project({ props: { DMC_GCP_PROJECT: 'sesport' } });
+  assert.throws(() => unset.gas.videoProxy('vid1'), /PROXY_BUCKET/);
+});

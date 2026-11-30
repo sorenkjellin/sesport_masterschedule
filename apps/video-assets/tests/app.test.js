@@ -34,9 +34,16 @@ const PROBE_JOB = {
   template: { template: { serviceAccount: PROBE_SA, containers: [{ env: [{ name: 'SPREADSHEET_ID', value: 'spreadsheet-id' }] }] } },
 };
 
+// The video proxy job, writing to the bucket PROXY_BUCKET names.
+const PROXY_SA = 'video-proxy@sesport.iam.gserviceaccount.com';
+const PROXY_JOB = {
+  name: 'projects/sesport/locations/europe-north1/jobs/video-proxy',
+  template: { template: { serviceAccount: PROXY_SA, containers: [{ env: [{ name: 'BUCKET', value: 'proxies-bucket' }] }] } },
+};
+
 // Answers the Google Cloud requests of the DMC code (reading the job, the caller's permissions on
 // it, the password secret's access, starting it),.
-function cloudFetch({ job = DMC_JOB, probeJob = PROBE_JOB, granted = true, runCode = 200,
+function cloudFetch({ job = DMC_JOB, probeJob = PROBE_JOB, proxyJob = PROXY_JOB, storageCode = 404, granted = true, runCode = 200,
   secretPolicy = { bindings: [{ role: 'roles/secretmanager.secretAccessor', members: ['serviceAccount:' + SA] }] } } = {}) {
   return (url) => {
     if (url.endsWith(':testIamPermissions')) return { code: 200, body: granted ? { permissions: ['run.jobs.runWithOverrides'] } : {} };
@@ -47,6 +54,10 @@ function cloudFetch({ job = DMC_JOB, probeJob = PROBE_JOB, granted = true, runCo
       return secretPolicy ? { code: 200, body: secretPolicy } : { code: 403, body: 'Permission denied' };
     }
     if (url.includes('/jobs/media-probe')) return probeJob ? { code: 200, body: probeJob } : { code: 404, body: 'Job not found' };
+    if (url.includes('/jobs/video-proxy')) return proxyJob ? { code: 200, body: proxyJob } : { code: 404, body: 'Job not found' };
+    if (url.startsWith('https://storage.googleapis.com/')) {
+      return { code: storageCode, body: storageCode === 404 ? '<Error><Code>NoSuchKey</Code></Error>' : '<Error><Code>SignatureDoesNotMatch</Code></Error>' };
+    }
     if (url.startsWith('https://run.googleapis.com/')) return job ? { code: 200, body: job } : { code: 404, body: 'Job not found' };
     throw new Error('Unexpected request: ' + url);
   };
@@ -69,8 +80,8 @@ const sharedWith = (role, email = SA) => [{ type: 'user', emailAddress: email, r
 // The spreadsheet ('spreadsheet-id') and the Video folder ('VID') shared as the job needs them.
 const SHARED = {
   'spreadsheet-id': [...sharedWith('writer'), ...sharedWith('writer', PROBE_SA)],
-  VID: [...sharedWith('reader'), ...sharedWith('writer', PROBE_SA)], // the probe job stores results there
-  INBOXVIDEO: sharedWith('writer', PROBE_SA), // the probe job stores results on the files
+  VID: [...sharedWith('reader'), ...sharedWith('writer', PROBE_SA), ...sharedWith('reader', PROXY_SA)], // the probe job stores results there
+  INBOXVIDEO: [...sharedWith('writer', PROBE_SA), ...sharedWith('reader', PROXY_SA)], // the probe job stores results on the files
 };
 
 
@@ -393,6 +404,7 @@ function liveProject({ dmcJob = DMC_JOB, properties = {}, cloud = {}, sharing = 
     properties: {
       VIDEO_FOLDER_ID: 'VID', IMAGES_FOLDER_ID: 'PRODIMAGES', DMC_GCP_PROJECT: 'sesport',
       WATCH_FOLDER_ID: 'WATCHED', WATCH_RECIPIENTS: 'watch@example.com', WATCH_RUN_AS: 'User@example.com',
+      PROXY_BUCKET: 'proxies-bucket', PROXY_KEY_ID: 'GOOG1EKEYID', PROXY_KEY_SECRET: 'secret',
       ...properties,
     },
     folders: { VID: fakeFolder({ id: 'VID', name: 'Video', folders: [{ name: 'Editorial' }, { name: 'Commercials' }] }),
@@ -410,7 +422,7 @@ test('runPostDeployTests passes on a correctly set up project and logs every che
   const gas = liveProject();
   const summary = gas.runPostDeployTests();
   const failed = gas.fakes.logs.filter((l) => !l.startsWith('PASS') && /^(WARN|FAIL)/.test(l));
-  assert.equal(summary, '11 passed, 0 warnings, 0 failed', failed.join('\n'));
+  assert.equal(summary, '13 passed, 0 warnings, 0 failed', failed.join('\n'));
   assert.ok(gas.fakes.logs.some((l) => /^PASS +Video Assets sheet +1 videos listed$/.test(l)));
   assert.ok(gas.fakes.logs.some((l) => /^PASS +Drive: watched asset folder +"Watched", mails watch@example.com; lists "Video" in Video Inbox and "Images" in Image Inbox$/.test(l)));
 });
@@ -475,7 +487,7 @@ test('runPostDeployTests: the DMC permissions check fails when the job may not r
 
 test('runPostDeployTests: the DMC permissions check warns when it cannot see the password\'s access', () => {
   const gas = liveProject({ cloud: { secretPolicy: null } });
-  assert.equal(gas.runPostDeployTests(), '10 passed, 1 warnings, 0 failed');
+  assert.equal(gas.runPostDeployTests(), '12 passed, 1 warnings, 0 failed');
   assert.ok(gas.fakes.logs.some((l) => /^WARN +Playout: permissions .*read "Video"; secret dmc-ftp-password not checked/.test(l)));
 });
 
@@ -495,7 +507,7 @@ test('installWatcherTrigger replaces the runner\'s watcher triggers with one eve
 test('runPostDeployTests: the trigger check follows WATCH_RUN_AS', () => {
   const other = liveProject({ properties: { WATCH_RUN_AS: 'owner@example.com' } });
   other.fakes.triggers.splice(0, 1); // the watcher's trigger is the owner's
-  assert.equal(other.runPostDeployTests(), '11 passed, 0 warnings, 0 failed');
+  assert.equal(other.runPostDeployTests(), '13 passed, 0 warnings, 0 failed');
   assert.ok(other.fakes.logs.some((l) => l.includes('not checkForNewAssets (WATCH_RUN_AS: the watcher runs as owner@example.com)')));
 
   const mine = liveProject();
@@ -520,8 +532,9 @@ test('runPostDeployTests lists the Script Properties by name and warns about unu
   const gas = liveProject({ properties: { LAST_CHECK_TIME: '2026-11-20T10:00:00Z' } });
   gas.runPostDeployTests();
   assert.match(gas.fakes.logs.find((l) => l.includes('Script Properties')),
-    /^PASS +Script Properties +7 in all: the 5 required; optional WATCH_RUN_AS; kept by the script LAST_CHECK_TIME$/);
+    /^PASS +Script Properties +10 in all: the 5 required; optional PROXY_BUCKET, PROXY_KEY_ID, PROXY_KEY_SECRET, WATCH_RUN_AS; kept by the script LAST_CHECK_TIME$/);
   assert.ok(!gas.fakes.logs.join('\n').includes('2026-11-20T10:00:00Z'), 'no values in the log');
+  assert.ok(!gas.fakes.logs.join('\n').includes('GOOG1EKEYID'), 'not the key\'s ID either');
 
   const old = liveProject({ properties: { DRIVE_FOLDER_ID: 'x' } });
   assert.match(old.runPostDeployTests(), /1 warnings/);
@@ -655,7 +668,7 @@ test('refreshInboxLists says which subfolder is missing instead of failing', () 
 
 test('runPostDeployTests warns when the watched folder has no Video or Images subfolder', () => {
   const gas = liveProject({ inboxFolders: [{ id: 'INBOXVIDEO', name: 'Video' }] });
-  assert.equal(gas.runPostDeployTests(), '10 passed, 1 warnings, 0 failed');
+  assert.equal(gas.runPostDeployTests(), '12 passed, 1 warnings, 0 failed');
   assert.ok(gas.fakes.logs.some((l) => /^WARN +Drive: watched asset folder .*; no subfolder "Images" \(for Image Inbox\)$/.test(l)));
 });
 
@@ -784,7 +797,7 @@ test('runPostDeployTests: the probe job checks name the job and what its account
 });
 
 test('runPostDeployTests: the probe checks fail when Inbox/Video is not shared with the probe account, or the job writes elsewhere', () => {
-  const unshared = liveProject({ sharing: Object.assign({}, SHARED, { INBOXVIDEO: sharedWith('reader', PROBE_SA) }) });
+  const unshared = liveProject({ sharing: Object.assign({}, SHARED, { INBOXVIDEO: [...sharedWith('reader', PROBE_SA), ...sharedWith('reader', PROXY_SA)] }) });
   assert.throws(() => unshared.runPostDeployTests(), /Post-deploy tests failed: Media probe: permissions$/);
   assert.ok(unshared.fakes.logs.some((l) => l.includes(`"Video" is not shared with ${PROBE_SA} as Editor (for media-probe)`)), 'Viewer is not enough any more');
 
@@ -1427,4 +1440,34 @@ test('a watcher run while a move is in progress is skipped, and the next one cat
   p.gas.LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock() {} });
   p.gas.checkForNewAssets();
   assert.equal(p.validations(), 1);
+});
+
+// --- Post-deploy tests: the video proxy (Video → Visa vald video) ------------------------------
+
+test('runPostDeployTests: the proxy checks name the job, the bucket and what its account can read', () => {
+  const gas = liveProject();
+  gas.runPostDeployTests();
+  assert.ok(gas.fakes.logs.some((l) => /^PASS +Video proxy: Cloud Run job +video-proxy in sesport\/europe-north1 writes to gs:\/\/proxies-bucket; you may start it; video-proxy@sesport\.iam\.gserviceaccount\.com can read "Video" and "Video"; never run$/.test(l)),
+    gas.fakes.logs.join('\n'));
+  assert.ok(gas.fakes.logs.some((l) => /^PASS +Video proxy: signing key +links to gs:\/\/proxies-bucket are signed and accepted$/.test(l)));
+});
+
+test('runPostDeployTests: the proxy checks only warn while the player is not set up', () => {
+  const gas = liveProject({ properties: { PROXY_BUCKET: '', PROXY_KEY_ID: '', PROXY_KEY_SECRET: '' } });
+  assert.equal(gas.runPostDeployTests(), '11 passed, 2 warnings, 0 failed');
+  assert.ok(gas.fakes.logs.some((l) => /^WARN +Video proxy: signing key +not set: PROXY_BUCKET, PROXY_KEY_ID, PROXY_KEY_SECRET/.test(l)));
+});
+
+test('runPostDeployTests: the proxy checks fail on a wrong key, another bucket, or a folder the job cannot read', () => {
+  const badKey = liveProject({ cloud: { storageCode: 403 } });
+  assert.throws(() => badKey.runPostDeployTests(), /Post-deploy tests failed: Video proxy: signing key$/);
+  assert.ok(badKey.fakes.logs.some((l) => l.includes('(PROXY_KEY_ID, PROXY_KEY_SECRET) stämmer inte: SignatureDoesNotMatch')));
+
+  const elsewhere = liveProject({ properties: { PROXY_BUCKET: 'other-bucket' } });
+  assert.throws(() => elsewhere.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);
+  assert.ok(elsewhere.fakes.logs.some((l) => l.includes('writes to bucket proxies-bucket, not PROXY_BUCKET other-bucket')));
+
+  const unshared = liveProject({ sharing: Object.assign({}, SHARED, { INBOXVIDEO: sharedWith('writer', PROBE_SA) }) });
+  assert.throws(() => unshared.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);
+  assert.ok(unshared.fakes.logs.some((l) => l.includes(`"Video" is not shared with ${PROXY_SA} (Viewer)`)));
 });

@@ -49,6 +49,12 @@ const fakeUtilities = {
     const digest = crypto.createHash(algorithm).update(data).digest();
     return Array.from(digest, (b) => (b > 127 ? b - 256 : b)); // Apps Script bytes are signed
   },
+  // value and key: both text, or both bytes (Apps Script's signed bytes)
+  computeHmacSha256Signature(value, key) {
+    const buf = (x) => (typeof x === 'string' ? Buffer.from(x, 'utf8') : Buffer.from(x.map((b) => b & 0xff)));
+    const mac = crypto.createHmac('sha256', buf(key)).update(buf(value)).digest();
+    return Array.from(mac, (b) => (b > 127 ? b - 256 : b));
+  },
   parseDate(text, tz, format) {
     if (format !== 'yyyy-MM-dd HH:mm') throw new Error('fake Utilities.parseDate: unsupported format ' + format);
     const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text);
