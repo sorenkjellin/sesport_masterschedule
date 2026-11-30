@@ -1,6 +1,7 @@
 // Video → Visa vald video: plays the video on the selected row of Video Assets or Video Inbox in a
-// dialog (playerDialog.html), frame by frame, with its timecode. Phase 1 of view-and-trim
-// (docs/video-trim-plan.md); nothing is changed.
+// dialog (playerDialog.html), frame by frame, with its timecode. In and out points can be set, and
+// the dialog shows the new length and which profiles it meets (lengthRules_). Phases 1 and 2 of
+// view-and-trim (docs/video-trim-plan.md): nothing is changed yet.
 //
 // Chrome cannot play ProRes or MXF, so the dialog plays a proxy: a small H.264 copy with exactly
 // the same frames, made by the Cloud Run job video-proxy (services/video-proxy) and kept in a
@@ -83,26 +84,82 @@ function selectedVideo_(sheet, range) {
 
 /**
  * Called by the dialog, again and again while it waits. Returns the proxy's state:
- *   { state: 'done', url, info }       play url (signed for an hour); info as the job wrote it
+ *   { state: 'done', url, info, rules } play url (signed for an hour); info as the job wrote it;
+ *                                       rules: what the profiles say about its length (lengthRules_)
  *   { state: 'working', percent }      being made
  *   { state: 'starting' }              the job was started and has not reported yet
  *   { state: 'error', message }        it failed; call again with retry true to try again
  */
 function videoProxy(fileId, retry) {
   const cfg = proxyConfig_();
-  const file = Drive.Files.get(fileId, { supportsAllDrives: true, fields: 'id,name,mimeType,md5Checksum,size,modifiedTime' });
+  const file = Drive.Files.get(fileId, { supportsAllDrives: true, fields: 'id,name,mimeType,md5Checksum,size,modifiedTime,properties' });
   if (!isVideoFile_(file.mimeType)) throw new Error(`"${file.name}" är ingen video.`);
   const object = proxyObject_(file);
   const status = readProxyStatus_(cfg, object);
   const now = Date.now();
   if (status && status.state === 'done') {
-    return { state: 'done', url: signedStorageUrl_(cfg, 'GET', object + '.mp4', PROXY_LINK_SECONDS, new Date(now)), info: status };
+    return { state: 'done', url: signedStorageUrl_(cfg, 'GET', object + '.mp4', PROXY_LINK_SECONDS, new Date(now)), info: status,
+             rules: lengthRulesOrError_(file.properties || {}) };
   }
   if (status && status.state === 'working' && now - Date.parse(status.updated) < PROXY_STALE_MS) {
     return { state: 'working', percent: Number(status.percent) || 0 };
   }
   if (status && status.state === 'error' && !retry) return { state: 'error', message: String(status.message || '') };
   return startProxy_(cfg, file, object, Boolean(retry));
+}
+
+// --- The profiles and the length (trimming) ---------------------------------------------------------
+
+/** lengthRules_, or { error } when the profiles cannot be read: the player works without them. */
+function lengthRulesOrError_(properties) {
+  try {
+    return lengthRules_(properties);
+  } catch (e) {
+    console.log('Profiles not read for the player: ' + e.message);
+    return { error: e.message };
+  }
+}
+
+/**
+ * What Video Profiles says about the clip's length, so the dialog can judge a new length while it
+ * is trimmed: { probed, profiles: [{ name, min, max }] }, listing the profiles that allow everything
+ * about the clip but its length, with their Min and Max duration in whole seconds (null for none).
+ * The clip is as its probe results stored on the file describe it (properties); probed is false
+ * when it has none. The rules are those of validation.js: a trimmed clip is still the same codec,
+ * size and so on.
+ */
+function lengthRules_(properties) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const profileSheet = ss.getSheetByName(PROFILES_SHEET);
+  if (!properties[PROBE_PROPERTY_KEYS.Duration]) return { probed: false, profiles: [] };
+  if (!profileSheet) return { probed: true, profiles: [] };
+  const inbox = ss.getSheetByName('Video Inbox');
+  const headers = inbox && inbox.getLastColumn()
+    ? inbox.getRange(1, 1, 1, inbox.getLastColumn()).getDisplayValues()[0].map(function (h) { return String(h).trim(); })
+    : INBOX_HEADERS.concat(PROBE_HEADERS);
+  const profiles = readProfiles_(profileSheet, headers);
+  // The clip as a Video Inbox row ({ value, text } per column), from its stored results.
+  const row = headers.map(function (h) {
+    const key = PROBE_PROPERTY_KEYS[h];
+    const text = key && properties[key] !== undefined ? String(properties[key]) : '';
+    return { value: cellValue_('', text), text: text };
+  });
+  const isLength = function (c) { return headers[c.col].toLowerCase() === 'duration'; };
+  const list = [];
+  profiles.list.forEach(function (p) {
+    let min = null;
+    let max = null;
+    const allowed = profiles.columns.every(function (c, i) {
+      if (!isLength(c)) return meetsRule_(row[c.col].value, p.rules[i], c.bound);
+      const limit = p.rules[i] && typeof p.rules[i][0] === 'number' ? p.rules[i][0] : null;
+      if (c.bound === 'min') min = limit;
+      else if (c.bound === 'max') max = limit;
+      else if (p.rules[i]) return meetsRule_(row[c.col].value, p.rules[i], null); // an exact length: kept as is
+      return true;
+    });
+    if (allowed) list.push({ name: p.name, min: min, max: max });
+  });
+  return { probed: true, profiles: list };
 }
 
 /**

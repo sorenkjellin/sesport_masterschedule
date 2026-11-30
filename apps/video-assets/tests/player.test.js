@@ -37,9 +37,9 @@ const MXF = { id: 'mxf1', name: 'a.mxf', mimeType: 'application/mxf' };
 const TEXT = { id: 'txt1', name: 'notes.txt', mimeType: 'text/plain' };
 
 function project({ sheetName = 'Video Assets', rows = [['vid1', 'Mål.mov'], ['txt1', 'notes.txt'], ['gone', 'gone.mov'], ['', '']], props = PROPS,
-  fetch, files = {}, runCode = 200 } = {}) {
+  fetch, files = {}, runCode = 200, extraSheets = [] } = {}) {
   const sheet = new FakeSheet(sheetName, [['Drive file ID', 'Name'], ...rows]);
-  const ss = fakeSpreadsheet([sheet]);
+  const ss = fakeSpreadsheet([sheet, ...extraSheets]);
   const alerts = [];
   const dialogs = [];
   const started = [];
@@ -169,4 +169,42 @@ test('the errors say what to do: a wrong key, no right to start the job, not a v
   assert.throws(() => text.gas.videoProxy('txt1'), /"notes\.txt" är ingen video/);
   const unset = project({ props: { DMC_GCP_PROJECT: 'sesport' } });
   assert.throws(() => unset.gas.videoProxy('vid1'), /PROXY_BUCKET/);
+});
+
+// --- The profiles and the length ----------------------------------------------------------------
+
+const PROFILE_SHEET = () => new FakeSheet('Video Profiles', [
+  ['Profile', 'Codec', 'Frame rate', 'Min duration', 'Max duration'],
+  ['Editorial', 'ProRes 422*', '25', '', '0:30:00'],
+  ['Long form', 'ProRes 422*', '25', '0:20:00', '2:00:00'],
+  ['Graphics', 'ProRes 4444', '25', '', '0:00:30'],
+  ['Web', 'H.264*', '25 / 50', '', '2:00:00'],
+]);
+const PROBED = { 'sesport.duration': '1900', 'sesport.codec': 'ProRes 422 HQ', 'sesport.frameRate': '25', 'sesport.width': '1920' };
+
+test('the length rules: the profiles that allow all but the length, with their limits in seconds', () => {
+  const { gas } = project({ extraSheets: [PROFILE_SHEET()] });
+  assert.deepEqual(JSON.parse(JSON.stringify(gas.lengthRules_(PROBED))), { probed: true, profiles: [
+    { name: 'Editorial', min: null, max: 1800 },
+    { name: 'Long form', min: 1200, max: 7200 },
+  ] });
+  const at50 = gas.lengthRules_(Object.assign({}, PROBED, { 'sesport.codec': 'H.264 High', 'sesport.frameRate': '50' }));
+  assert.deepEqual([...at50.profiles.map((p) => p.name)], ['Web']);
+  assert.deepEqual(JSON.parse(JSON.stringify(gas.lengthRules_(Object.assign({}, PROBED, { 'sesport.frameRate': '30' })))),
+    { probed: true, profiles: [] }, 'wrong for every profile, whatever the length');
+});
+
+test('the length rules: a clip without stored results, or no profiles tab', () => {
+  const { gas } = project({ extraSheets: [PROFILE_SHEET()] });
+  assert.deepEqual(JSON.parse(JSON.stringify(gas.lengthRules_({}))), { probed: false, profiles: [] });
+  const none = project();
+  assert.deepEqual(JSON.parse(JSON.stringify(none.gas.lengthRules_(PROBED))), { probed: true, profiles: [] });
+});
+
+test('a proxy that is there comes with the length rules, read from the file\'s stored results', () => {
+  const info = { state: 'done', fps: '25/1', frames: 47500, start: 0, width: 1280, height: 720, updated: '2026-11-30T10:00:00Z' };
+  const { gas } = project({ fetch: statusFetch(info), extraSheets: [PROFILE_SHEET()],
+    files: { vid1: { id: 'vid1', name: 'Mål.mov', mimeType: 'video/quicktime', md5Checksum: '0123456789abcdef', properties: PROBED } } });
+  const r = gas.videoProxy('vid1');
+  assert.deepEqual([...r.rules.profiles.map((p) => p.name)], ['Editorial', 'Long form']);
 });

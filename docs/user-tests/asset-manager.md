@@ -99,6 +99,20 @@ Set it up first (docs/video-proxy.md).
 - [ ] 👥 **39. A colleague views a clip.** *Expect:* it works; if not, the message says which role
       they need.
 
+### In and out points (nothing is saved yet)
+
+- [ ] **40. Sätt in and Sätt ut** (I and O) on a few frames. *Expect:* the kept part is marked on the
+      bar; In and Ut show the frames' timecodes; "Ny längd" is Ut − In + 1 frame, and the difference
+      beside it.
+- [ ] **41. In after out, or out before in.** *Expect:* the other point moves to the clip's end or
+      start.
+- [ ] **42. Till in, Till ut** (Shift+I, Shift+O), **Spela in–ut** (P) and **Rensa** (X). *Expect:*
+      playing stops on the out point; Rensa removes both points.
+- [ ] **43. The profiles.** Trim a clip below and above a profile's Max duration. *Expect:* green
+      "Längden … godkänns för: …" while it fits, red "För lång …" naming the longest allowed when it
+      does not; the untrimmed clip agrees with the sheet's validation.
+- [ ] **44. Spara trim…** *Expect:* greyed out (it comes in the next phase).
+
 ## Other users 👥
 
 - [ ] **27. A colleague picks a folder in Action.** *Expect:* the move works (it runs with the

@@ -1,6 +1,6 @@
 # Plan: view and trim videos in the Asset Manager
 
-Status: phase 1 built (docs/video-proxy.md); phases 2–4 not started. Each phase is deployed and
+Status: phases 1 and 2 built (docs/video-proxy.md); phases 3–4 not started. Each phase is deployed and
 tested before the next starts.
 
 ## The idea

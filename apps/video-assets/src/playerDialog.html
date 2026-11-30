@@ -5,7 +5,7 @@
   <base target="_blank">
   <style>
     :root { --bg: #0b1020; --panel: #070b17; --line: #2a3350; --text: #e8ecf5; --muted: #a9b2c7;
-            --gold: #f5c842; --accent: #1a73e8; --warn: #ffb4a8; --warn-bg: #3a1d1d; }
+            --gold: #f5c842; --accent: #1a73e8; --ok: #81c995; --ok-bg: #16301f; --warn: #ffb4a8; --warn-bg: #3a1d1d; }
     * { box-sizing: border-box; }
     html, body { height: 100%; }
     body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 Roboto, Arial, sans-serif;
@@ -19,17 +19,36 @@
     .error { color: var(--warn); background: var(--warn-bg); border-radius: 6px; padding: 10px 14px; white-space: pre-wrap;
              text-align: left; }
     .controls { background: var(--panel); border-top: 1px solid var(--line); padding: 8px 16px 10px; }
-    input[type=range] { width: 100%; margin: 0 0 8px; accent-color: var(--gold); }
+    /* The scrub bar, with the part between the in and out points marked behind it. The thumb is
+       16 px wide, so positions run from 8 px to 100% − 8 px. */
+    .scrub { position: relative; margin: 0 0 8px; }
+    .scrub input { position: relative; width: 100%; margin: 0; accent-color: var(--gold); background: transparent; }
+    .kept { position: absolute; top: 50%; height: 12px; margin-top: -6px; border-radius: 3px; pointer-events: none;
+            background: rgba(245, 200, 66, .28); border-left: 2px solid var(--gold); border-right: 2px solid var(--gold);
+            left: calc(8px + (100% - 16px) * var(--from)); width: calc((100% - 16px) * (var(--to) - var(--from))); }
+    .kept[hidden] { display: none; }
     .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .row + .row { margin-top: 6px; }
     button { font: inherit; min-width: 40px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line);
              background: #1a2340; color: var(--text); cursor: pointer; }
     button.play { min-width: 56px; background: var(--accent); border-color: var(--accent); }
-    button:disabled { opacity: .5; cursor: default; }
+    button.save { margin-left: auto; background: var(--accent); border-color: var(--accent); }
+    button:disabled { opacity: .45; cursor: default; }
     .tc { font: bold 22px/1 "Roboto Mono", Menlo, Consolas, monospace; color: var(--gold); margin: 0 10px 0 14px;
           letter-spacing: .5px; }
-    .frame, .length { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .mono { font-family: "Roboto Mono", Menlo, Consolas, monospace; }
+    .frame, .length, .marks { color: var(--muted); font-variant-numeric: tabular-nums; }
     .length { margin-left: auto; }
-    .length b { color: var(--text); font-family: "Roboto Mono", Menlo, Consolas, monospace; }
+    .length b, .marks b { color: var(--text); }
+    .marks { margin-left: 10px; }
+    .newlength { margin-left: 14px; }
+    .newlength b { color: var(--gold); font-size: 16px; }
+    .newlength .delta { color: var(--muted); margin-left: 6px; }
+    .verdict { margin-top: 6px; padding: 4px 10px; border-radius: 6px; font-size: 13px; }
+    .verdict.ok { color: var(--ok); background: var(--ok-bg); }
+    .verdict.bad { color: var(--warn); background: var(--warn-bg); }
+    .verdict.muted { color: var(--muted); padding-left: 0; }
+    .verdict:empty { display: none; }
     .info { color: var(--muted); font-size: 12px; margin-top: 6px; display: flex; gap: 16px; flex-wrap: wrap; }
     .info .keys { margin-left: auto; }
     kbd { font: 11px Menlo, Consolas, monospace; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
@@ -41,7 +60,10 @@
     <video id="video" preload="auto" playsinline hidden></video>
   </div>
   <div class="controls" id="controls" hidden>
-    <input type="range" id="scrub" min="0" max="0" value="0" step="1">
+    <div class="scrub">
+      <div class="kept" id="kept" hidden></div>
+      <input type="range" id="scrub" min="0" max="0" value="0" step="1">
+    </div>
     <div class="row">
       <button data-go="first" title="Första bilden (Home)">⏮</button>
       <button data-go="-second" title="En sekund bakåt (Shift+←)">−1 s</button>
@@ -53,11 +75,23 @@
       <button id="mute" title="Ljud av/på (M)">🔊</button>
       <span class="tc" id="tc">00:00:00:00</span>
       <span class="frame" id="frame"></span>
-      <span class="length">Längd <b id="length"></b></span>
+      <span class="length">Längd <b class="mono" id="length"></b></span>
     </div>
+    <div class="row">
+      <button id="setIn" title="Sätt in-punkten på bilden som visas (I)">Sätt in</button>
+      <button id="setOut" title="Sätt ut-punkten på bilden som visas (O)">Sätt ut</button>
+      <button id="toIn" title="Gå till in-punkten (Shift+I)">Till in</button>
+      <button id="toOut" title="Gå till ut-punkten (Shift+O)">Till ut</button>
+      <button id="playRange" title="Spela från in till ut (P)">Spela in–ut</button>
+      <button id="clear" title="Ta bort in- och ut-punkten (X)">Rensa</button>
+      <span class="marks" id="marks"></span>
+      <span class="newlength" id="newlength"></span>
+      <button class="save" id="save" disabled title="Kommer i nästa steg: då klipps originalet vid in- och ut-punkten.">Spara trim…</button>
+    </div>
+    <div class="verdict" id="verdict"></div>
     <div class="info">
       <span id="source"></span>
-      <span class="keys"><kbd>mellanslag</kbd> spela/pausa · <kbd>←</kbd><kbd>→</kbd> en bild · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> en sekund · <kbd>Home</kbd><kbd>End</kbd></span>
+      <span class="keys"><kbd>mellanslag</kbd> spela · <kbd>←</kbd><kbd>→</kbd> en bild · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> en sekund · <kbd>I</kbd><kbd>O</kbd> in/ut · <kbd>P</kbd> spela in–ut</span>
     </div>
   </div>
 
@@ -70,6 +104,10 @@
     let frames = 0;     // how many frames the clip has
     let start = 0;      // the time of the first frame in the proxy
     let current = 0;    // the frame shown
+    let markIn = 0;     // the first frame kept
+    let markOut = 0;    // the last frame kept
+    let rangePlay = false;
+    let rules = null;   // what the profiles say about the length (lengthRules_ in player.js)
     let reloadedAt = 0;
 
     // --- Waiting for the proxy -----------------------------------------------------------------
@@ -109,7 +147,7 @@
 
     function showError(message, canRetry) {
       video.pause();
-      $('stage').querySelector('video').hidden = true;
+      video.hidden = true;
       $('controls').hidden = true;
       const wait = $('wait');
       wait.hidden = false;
@@ -138,11 +176,13 @@
     // --- Playing -------------------------------------------------------------------------------
 
     const pad = (n) => String(n).padStart(2, '0');
-    /** Frame n as hh:mm:ss:ff, counted as the burnt-in timecode counts (base frames a second). */
+    /** n frames as hh:mm:ss:ff, counted as the burnt-in timecode counts (base frames a second). */
     function tc(n) {
       const s = Math.floor(n / base);
       return pad(Math.floor(s / 3600)) + ':' + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60) + ':' + pad(n % base);
     }
+    /** Seconds as h:mm:ss, as the sheet shows durations. */
+    const hms = (s) => Math.floor(s / 3600) + ':' + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60);
     const clamp = (n) => Math.max(0, Math.min(frames - 1, n));
     /** The frame at a time in the proxy. */
     const frameAt = (t) => clamp(Math.round((t - start) * fps));
@@ -155,11 +195,14 @@
 
     function play(r) {
       const info = r.info;
+      const first = !frames;
       const [n, d] = String(info.fps).split('/').map(Number);
       fps = n / (d || 1);
       base = Math.max(1, Math.round(fps));
       frames = Number(info.frames);
       start = Number(info.start) || 0;
+      rules = r.rules || null;
+      if (first) { markIn = 0; markOut = frames - 1; }
       $('wait').hidden = true;
       video.hidden = false;
       $('controls').hidden = false;
@@ -173,6 +216,7 @@
       video.src = r.url;
       video.addEventListener('loadedmetadata', () => { if (keep) seek(keep); }, { once: true });
       show(keep);
+      showMarks();
       document.body.focus();
     }
 
@@ -192,19 +236,27 @@
     }
 
     // The frame actually on screen, from the browser's per-frame callback (Chrome); else from
-    // the playing time.
+    // the playing time. Playing in–out stops at the out point.
+    function onShown(n) {
+      if (rangePlay && n >= markOut) {
+        rangePlay = false;
+        seek(markOut);
+        return;
+      }
+      show(n);
+    }
     if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
       const onFrame = (now, meta) => {
-        if (!video.seeking) show(frameAt(meta.mediaTime));
+        if (!video.seeking) onShown(frameAt(meta.mediaTime));
         video.requestVideoFrameCallback(onFrame);
       };
       video.requestVideoFrameCallback(onFrame);
     } else {
-      video.addEventListener('timeupdate', () => { if (!video.paused) show(frameAt(video.currentTime)); });
+      video.addEventListener('timeupdate', () => { if (!video.paused) onShown(frameAt(video.currentTime)); });
     }
 
     video.addEventListener('play', () => { $('play').textContent = '❚❚'; });
-    video.addEventListener('pause', () => { $('play').textContent = '▶'; });
+    video.addEventListener('pause', () => { $('play').textContent = '▶'; rangePlay = false; });
     // A link works for an hour: when it has run out, get a new one and stay on the same frame.
     video.addEventListener('error', () => {
       if (Date.now() - reloadedAt < 15000) return showError('Klippet kunde inte spelas upp.', true);
@@ -228,27 +280,120 @@
       seek(current + step);
     }
 
+    // --- In and out points ---------------------------------------------------------------------
+    // markIn is the first frame kept and markOut the last, so the new length is markOut − markIn + 1
+    // frames. Setting one past the other moves the other back to the clip's start or end.
+
+    function setIn() {
+      markIn = current;
+      if (markOut < markIn) markOut = frames - 1;
+      showMarks();
+    }
+
+    function setOut() {
+      markOut = current;
+      if (markIn > markOut) markIn = 0;
+      showMarks();
+    }
+
+    function clearMarks() {
+      markIn = 0;
+      markOut = frames - 1;
+      showMarks();
+    }
+
+    function playRange() {
+      seek(markIn);
+      rangePlay = true;
+      video.play();
+    }
+
+    const trimmed = () => markIn > 0 || markOut < frames - 1;
+
+    function showMarks() {
+      const kept = $('kept');
+      const last = Math.max(1, frames - 1);
+      kept.hidden = !trimmed();
+      kept.style.setProperty('--from', markIn / last);
+      kept.style.setProperty('--to', markOut / last);
+      const length = markOut - markIn + 1;
+      if (!trimmed()) {
+        $('marks').textContent = 'Ingen in- eller ut-punkt';
+        $('newlength').textContent = '';
+      } else {
+        $('marks').innerHTML = 'In <b class="mono">' + tc(markIn) + '</b> · Ut <b class="mono">' + tc(markOut) + '</b>';
+        $('newlength').innerHTML = 'Ny längd <b class="mono">' + tc(length) + '</b><span class="delta mono">−' +
+          tc(frames - length) + '</span>';
+      }
+      ['toIn', 'toOut', 'playRange', 'clear'].forEach((id) => { $(id).disabled = !trimmed(); });
+      showVerdict(Math.floor(length / fps + 1e-6));
+    }
+
+    /**
+     * Which profiles the clip meets at a length of seconds (whole seconds, as the sheet's Duration
+     * and the profiles' Min/Max duration count), or why none does.
+     */
+    function verdict(seconds) {
+      if (!rules) return { cls: 'muted', text: '' };
+      if (rules.error) return { cls: 'muted', text: 'Profilerna kunde inte läsas: ' + rules.error };
+      if (!rules.probed) return { cls: 'muted', text: 'Klippet är inte analyserat, så längden jämförs inte med profilerna.' };
+      const list = rules.profiles;
+      if (!list.length) return { cls: 'muted', text: 'Inga profiler godkänner klippet, oavsett längd.' };
+      const ok = list.filter((p) => (p.min == null || seconds >= p.min) && (p.max == null || seconds <= p.max));
+      if (ok.length) return { cls: 'ok', text: 'Längden ' + hms(seconds) + ' godkänns för: ' + ok.map((p) => p.name).join(', ') };
+      // Too long for every profile: name the longest allowed; else too short: the shortest.
+      const longest = list.reduce((a, p) => (a && a.max >= p.max ? a : p), null);
+      if (list.every((p) => p.max != null && seconds > p.max)) {
+        return { cls: 'bad', text: 'För lång (' + hms(seconds) + '): högst ' + hms(longest.max) + ' för ' + longest.name + '.' };
+      }
+      const shortest = list.filter((p) => p.min != null).reduce((a, p) => (a && a.min <= p.min ? a : p), null);
+      if (shortest && seconds < shortest.min) {
+        return { cls: 'bad', text: 'För kort (' + hms(seconds) + '): minst ' + hms(shortest.min) + ' för ' + shortest.name + '.' };
+      }
+      return { cls: 'bad', text: 'Ingen profil godkänner längden ' + hms(seconds) + '.' };
+    }
+
+    function showVerdict(seconds) {
+      const v = verdict(seconds);
+      $('verdict').className = 'verdict ' + v.cls;
+      $('verdict').textContent = v.text;
+    }
+
+    // --- Buttons and keys ----------------------------------------------------------------------
+
+    const click = (id, fn) => { $(id).onclick = () => { fn(); $(id).blur(); }; };
     document.querySelectorAll('[data-go]').forEach((b) => {
       b.onclick = () => { go(b.dataset.go); b.blur(); };
     });
-    $('play').onclick = () => { toggle(); $('play').blur(); };
-    $('mute').onclick = () => {
+    click('play', toggle);
+    click('mute', () => {
       video.muted = !video.muted;
       $('mute').textContent = video.muted ? '🔇' : '🔊';
-      $('mute').blur();
-    };
+    });
+    click('setIn', setIn);
+    click('setOut', setOut);
+    click('toIn', () => seek(markIn));
+    click('toOut', () => seek(markOut));
+    click('playRange', playRange);
+    click('clear', clearMarks);
     $('scrub').addEventListener('input', () => seek(Number($('scrub').value)));
 
     window.addEventListener('keydown', (e) => {
-      if ($('controls').hidden) return;
+      if ($('controls').hidden || e.metaKey || e.ctrlKey || e.altKey) return;
       const keys = {
-        ' ': () => toggle(),
-        k: () => toggle(),
+        ' ': toggle,
+        k: toggle,
         m: () => $('mute').click(),
         ArrowLeft: () => go(e.shiftKey ? '-second' : '-frame'),
         ArrowRight: () => go(e.shiftKey ? '+second' : '+frame'),
         Home: () => go('first'),
         End: () => go('last'),
+        i: setIn,
+        o: setOut,
+        I: () => seek(markIn),
+        O: () => seek(markOut),
+        p: () => (trimmed() ? playRange() : toggle()),
+        x: clearMarks,
       };
       const action = keys[e.key] || keys[e.key.toLowerCase()];
       if (!action) return;

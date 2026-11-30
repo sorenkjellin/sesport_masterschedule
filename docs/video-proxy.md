@@ -1,8 +1,28 @@
 # Viewing videos in the Asset Manager (Video → Visa vald video)
 
 Select a row in **Video Assets** or **Video Inbox** and choose **Video → Visa vald video**. A
-window plays the clip frame by frame, with its timecode, frame number and length. Nothing is
-changed. This is phase 1 of view-and-trim (docs/video-trim-plan.md).
+window plays the clip frame by frame, with its timecode, frame number and length, and in and out
+points can be set to see the new length. Nothing is changed. These are phases 1 and 2 of
+view-and-trim (docs/video-trim-plan.md).
+
+## Setting in and out points
+
+The second row of buttons marks the part of the clip to keep. Nothing is saved yet: saving the trim
+is the next phase.
+
+- **Sätt in** (I) and **Sätt ut** (O): the first and the last frame kept, at the frame shown. The kept
+  part is marked on the bar.
+- **Till in**, **Till ut** (Shift+I, Shift+O), **Spela in–ut** (P), which stops at the out point, and
+  **Rensa** (X).
+- **Ny längd**: from the in point to the out point, both frames included, as a timecode, with how
+  much is cut beside it.
+- **The profiles.** Below, in green, the profiles the new length passes, e.g. "Längden 0:29:12
+  godkänns för: Editorial". Or in red, why it fails: "För lång (0:31:40): högst 0:30:00 för
+  Editorial".
+  - Only the profiles that allow everything else about the clip (its codec, frame rate and so on,
+    from its stored probe results) are compared.
+  - The rules are the Video Profiles tab's Min duration and Max duration, in whole seconds, as the
+    sheet validates. So the untrimmed clip gets the same answer as in Video Inbox.
 
 ## How it works
 
