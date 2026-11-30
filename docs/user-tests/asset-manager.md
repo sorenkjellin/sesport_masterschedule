@@ -101,17 +101,17 @@ Set it up first (docs/video-proxy.md).
 
 ### In and out points (nothing is saved yet)
 
-- [ ] **40. Sätt in and Sätt ut** (I and O) on a few frames. *Expect:* the kept part is marked on the
+- [x] **40. Sätt in and Sätt ut** (I and O) on a few frames. *Expect:* the kept part is marked on the
       bar; In and Ut show the frames' timecodes; "Ny längd" is Ut − In + 1 frame, and the difference
       beside it.
-- [ ] **41. In after out, or out before in.** *Expect:* the other point moves to the clip's end or
+- [x] **41. In after out, or out before in.** *Expect:* the other point moves to the clip's end or
       start.
-- [ ] **42. ⏮ and ⏭ with points set.** *Expect:* they go to the in and out points; pressed again
+- [x] **42. ⏮ and ⏭ with points set.** *Expect:* they go to the in and out points; pressed again
       there, to the clip's first and last frame. Stepping and scrubbing still reach before the in
       point and after the out point.
-- [ ] **42b. Play with an out point.** Play from before it. *Expect:* it stops on the out point. Press
+- [x] **42b. Play with an out point.** Play from before it. *Expect:* it stops on the out point. Press
       play again there, or from after it. *Expect:* it plays on to the end, or until stopped.
-- [ ] **42c. Rensa** (X). *Expect:* both points go, and ⏮ ⏭ go to the clip's start and end again.
+- [x] **42c. Rensa** (X). *Expect:* both points go, and ⏮ ⏭ go to the clip's start and end again.
 - [ ] **43. The profiles.** Trim a clip below and above a profile's Max duration. *Expect:* green
       "Längden … godkänns för: …" while it fits, red "För lång …" naming the longest allowed when it
       does not; the untrimmed clip agrees with the sheet's validation.
