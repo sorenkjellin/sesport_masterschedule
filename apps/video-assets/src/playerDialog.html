@@ -7,6 +7,8 @@
     :root { --bg: #0b1020; --panel: #070b17; --line: #2a3350; --text: #e8ecf5; --muted: #a9b2c7;
             --gold: #f5c842; --accent: #1a73e8; --ok: #81c995; --ok-bg: #16301f; --warn: #ffb4a8; --warn-bg: #3a1d1d; }
     * { box-sizing: border-box; }
+    /* hidden always hides, also elements given a display of their own (the video is display: block). */
+    [hidden] { display: none !important; }
     html, body { height: 100%; }
     body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 Roboto, Arial, sans-serif;
            display: flex; flex-direction: column; }
