@@ -439,7 +439,7 @@
         ],
         yes: 'Spara trim',
         onYes: () => {
-          busy('Startar trimningen…', 'Jobbet startar i Cloud Run. Det tar en halv minut eller så.');
+          busy('Startar trimningen…', 'Jobbet startar… det kan ta upp till en minut.');
           google.script.run.withSuccessHandler((r) => followTrim(r.run)).withFailureHandler(trimFailed)
             .saveTrim(data.id, markIn, markOut, fileInfo.md5);
         },
@@ -457,7 +457,7 @@
           '). Originalet skickas inte om av sig självt.' : ''],
         yes: 'Ångra trim',
         onYes: () => {
-          busy('Startar…', 'Jobbet startar i Cloud Run. Det tar en halv minut eller så.');
+          busy('Startar…', 'Jobbet startar… det kan ta upp till en minut.');
           google.script.run.withSuccessHandler((r) => followTrim(r.run)).withFailureHandler(trimFailed).undoTrim(data.id, fileInfo.md5);
         },
       });
@@ -487,7 +487,7 @@
           busy('Hämtar det ' + (undoing ? 'återställda' : 'trimmade') + ' klippet…');
           return load(false);
         }
-        if (r.state === 'starting') busy('Startar…', 'Jobbet startar i Cloud Run. Det tar en halv minut eller så.');
+        if (r.state === 'starting') busy('Startar…', 'Jobbet startar… det kan ta upp till en minut.');
         else if (undoing) busy('Återställer originalet…', 'Den äldre versionen läggs tillbaka i Drive.');
         else if (r.step === 'upload') busy('Sparar det trimmade klippet i Drive…', 'Det tar en stund för stora klipp.');
         else if (r.step === 'proxy') busy('Gör en förhandsvisning av det trimmade klippet…', '');
