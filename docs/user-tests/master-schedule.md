@@ -65,6 +65,15 @@ On a row without a körschema:
       *Expect:* Slutar is emptied at once; picking a matching league fills it in again.
 - [ ] **Past midnight.** Börjar 23.00. *Expect:* the right time of day.
 
+## Data → Uppdatera data i coming-up-loopen: the Gfx tab
+
+- [ ] **Publish.** *Expect:* the message says "… shows published to coming up loop and to graphics",
+      and Cachearoo's `sesport/comingUp_gfx` holds an array with one object per Gfx row, its keys the
+      Gfx headers.
+- [ ] **Value types.** *Expect:* numbers as numbers (`3`, not `"3"`), checkboxes as `true`/`false`,
+      dates as text exactly as shown in the sheet.
+- [ ] **Empty rows and a column without a header** in Gfx. *Expect:* both are left out.
+
 ## Data → Kontrollera texter
 
 Set the key first (docs/text-check.md). Use rows dated today or later.

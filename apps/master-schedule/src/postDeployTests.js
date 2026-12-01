@@ -117,6 +117,12 @@ function runPostDeployTests() {
     return noImage ? { warn: detail + '; ' + noImage + ' without an image' } : detail;
   });
 
+  check('Coming up: Gfx tab (nothing published)', function () {
+    const gfx = readGfx();
+    if (!gfx.length) return { warn: 'the Gfx tab has no rows' };
+    return gfx.length + ' rows, columns ' + Object.keys(gfx[0]).join(', ');
+  });
+
   // Asks about the model, which costs nothing: no text is sent.
   check('Kontrollera texter: Gemini', function () {
     const header = String(ss.getSheetByName(SCHEDULE_SHEET).getRange(1, TEXT_CHECK_COL).getDisplayValue()).trim();

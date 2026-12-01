@@ -20,14 +20,16 @@ const imageRow = (path, status) => ['id-' + path, path.split('/').pop(), '', '',
 const IMAGE_HEADERS = ['Drive file ID', 'Name', 'Drive modified', 'Size', 'Elmo path', 'Elmo URL',
   'Uploaded hash', 'Uploaded modified', 'Status'];
 
-function app({ kalender = [], images = [], headers = KALENDER_HEADERS, properties } = {}) {
+function app({ kalender = [], images = [], headers = KALENDER_HEADERS, properties, gfx, fetch } = {}) {
   const sheets = [
     new FakeSheet('Kalender', [headers, ...kalender]),
     new FakeSheet('Elmo images', [IMAGE_HEADERS, ...images]),
   ];
+  if (gfx) sheets.push(new FakeSheet('Gfx', gfx));
   return load(FILES, {
     spreadsheet: fakeSpreadsheet(sheets),
     properties: Object.assign({ ELMO_FOLDER: 'images' }, properties),
+    fetch,
   });
 }
 
@@ -67,6 +69,52 @@ test('readSchedule fails clearly when Datum or Börjar is missing', () => {
 test('readSchedule fails clearly when there is no Kalender sheet', () => {
   const gas = load(FILES, { spreadsheet: fakeSpreadsheet([]) });
   assert.throws(() => gas.readSchedule(), /There is no sheet named "Kalender"/);
+});
+
+// --- The Gfx tab ----------------------------------------------------------------------
+
+test('readGfx gives one object per row, named by the headers, skipping empty rows and unnamed columns', () => {
+  const gas = app({ gfx: [
+    [' Titel ', 'Färg', '', 'Antal'],
+    ['Handboll', '#ff0000', 'x', '3'],
+    ['', '', 'only here', ''],
+    ['Fotboll', '', '', ''],
+  ] });
+  assert.deepEqual(plain(gas.readGfx()), [
+    { Titel: 'Handboll', Färg: '#ff0000', Antal: '3' },
+    { Titel: 'Fotboll', Färg: '', Antal: '' },
+  ]);
+});
+
+test('readGfx keeps numbers and booleans, and gives dates as displayed', () => {
+  const gas = app({ gfx: [
+    ['Antal', 'Live', 'Datum', 'Tom'],
+    [1.5, true, new Date('2026-12-24T12:00:00Z'), ''],
+    [0, false, 'text', ''],
+  ] });
+  const [first, second] = plain(gas.readGfx());
+  assert.equal(first.Antal, 1.5);
+  assert.equal(first.Live, true);
+  assert.equal(typeof first.Datum, 'string');
+  assert.equal(first.Tom, '');
+  assert.deepEqual(second, { Antal: 0, Live: false, Datum: 'text', Tom: '' });
+});
+
+test('readGfx throws without a Gfx tab', () => {
+  assert.throws(() => app().readGfx(), /no sheet named "Gfx"/);
+});
+
+test('publishComingUp also writes the Gfx tab to comingUp_gfx', () => {
+  const gas = app({
+    gfx: [['Titel'], ['Handboll']],
+    properties: { ELMO_CACHEAROO_URL: 'https://c.example', ELMO_KEY: 'k', ELMO_PROJECT: 'p' },
+    fetch: () => ({ code: 200 }),
+  });
+  gas.publishComingUp();
+  const writes = gas.fakes.urlFetch.requests.filter((r) => r.options.method === 'put');
+  assert.deepEqual(writes.map((r) => r.url),
+    ['https://c.example/_data/sesport/comingup', 'https://c.example/_data/sesport/comingUp_gfx']);
+  assert.deepEqual(JSON.parse(writes[1].options.payload), [{ Titel: 'Handboll' }]);
 });
 
 // --- buildComingUp ---------------------------------------------------------------------
@@ -295,6 +343,7 @@ function liveProject({ headers = LIVE_HEADERS, ids = [''], properties = {} } = {
       new FakeSheet('Kalender', [headers, upcoming]),
       new FakeSheet('Inställningar', [[], [], ['', new Date('2026-10-01T00:00:00Z')]]),
       new FakeSheet('Elmo images', [IMAGE_HEADERS, imageRow('images/Genre/Handboll.png', 'Up to date')]),
+      new FakeSheet('Gfx', [['Titel'], ['Handboll']]),
     ]));
   const gas = load(FILES, {
     spreadsheet: ss,
@@ -320,8 +369,9 @@ test('runPostDeployTests passes on a correctly set up project and logs every che
   const gas = liveProject();
   const summary = gas.runPostDeployTests();
   const failed = gas.fakes.logs.filter((l) => !l.startsWith('PASS'));
-  assert.equal(summary, '12 passed, 0 warnings, 0 failed', failed.join('\n'));
+  assert.equal(summary, '13 passed, 0 warnings, 0 failed', failed.join('\n'));
   assert.ok(gas.fakes.logs.some((l) => /^PASS +Elmo: file listing +1 files in "p"/.test(l)));
+  assert.ok(gas.fakes.logs.some((l) => /^PASS +Coming up: Gfx tab \(nothing published\) +1 rows, columns Titel$/.test(l)));
   assert.ok(gas.fakes.logs.some((l) => /^PASS +Triggers +handleEdit, checkProgramLengths; 2 of 20 triggers$/.test(l)));
 });
 
@@ -337,7 +387,7 @@ test('runPostDeployTests accepts "ID" as the header of the körschema ID column'
   const headers = LIVE_HEADERS.slice();
   headers[18] = 'ID';
   const gas = liveProject({ headers, ids: ['3f2b1c9e-8a7d-4e6f-9b0a-1c2d3e4f5a6b'] });
-  assert.equal(gas.runPostDeployTests(), '12 passed, 0 warnings, 0 failed');
+  assert.equal(gas.runPostDeployTests(), '13 passed, 0 warnings, 0 failed');
   assert.ok(gas.fakes.logs.some((l) => l.includes('S "ID" holds 1 körschema IDs')));
 });
 
@@ -350,7 +400,7 @@ test('runPostDeployTests fails when column S holds something other than körsche
 test('runPostDeployTests reports every failure in an empty project instead of stopping at the first', () => {
   const gas = load(FILES, { spreadsheet: fakeSpreadsheet([]) });
   assert.throws(() => gas.runPostDeployTests(), /Post-deploy tests failed: Script Properties, Sheets exist/);
-  assert.equal(gas.fakes.logs.filter((l) => l.startsWith('FAIL')).length, 11);
+  assert.equal(gas.fakes.logs.filter((l) => l.startsWith('FAIL')).length, 12);
 });
 
 test('runPostDeployTests names the Script Properties the master schedule no longer uses', () => {

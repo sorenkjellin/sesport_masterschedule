@@ -3,6 +3,9 @@
 
 const BUCKET = 'sesport';
 const KEY = 'comingup';
+// the Gfx tab is published as it is, one object per row, under this key
+const GFX_KEY = 'comingUp_gfx';
+const GFX_SHEET = 'Gfx';
 
 // at most this many upcoming shows are published, soonest first
 const MAX_SHOWS = 10;
@@ -14,15 +17,41 @@ const GENRE_EXT = '.png';
 const WARNING_HEADER = 'Warning';
 const WARNING_COLOR = '#fff2cc';
 
-// Writes the schedule to Cachearoo.
+// Writes the schedule, and the Gfx tab, to Cachearoo.
 function publishComingUp() {
   const base = requiredProperty_('ELMO_CACHEAROO_URL');
   const apiKey = requiredProperty_('ELMO_KEY');
   const project = requiredProperty_('ELMO_PROJECT');
   const value = buildComingUp(readSchedule(), uploadedImages(), project, new Date());
+  const gfx = readGfx();
   markMissingGenreImages();
   cachearooWrite_(base, apiKey, BUCKET, KEY, value);
-  toast_(`${value.shows.length} shows published`, 'Elmo');
+  cachearooWrite_(base, apiKey, BUCKET, GFX_KEY, gfx);
+  toast_(`${value.shows.length} shows published to coming up loop and to graphics`, 'Elmo');
+}
+
+// The Gfx tab as an array with one object per row: each column's header is the name and the cell
+// the value. Numbers and checkboxes stay numbers and booleans; everything else, dates too, is the
+// text as displayed. Columns without a header and empty rows are left out.
+function readGfx() {
+  const sheet = SpreadsheetApp.getActive().getSheetByName(GFX_SHEET);
+  if (!sheet) throw new Error(`There is no sheet named "${GFX_SHEET}"`);
+  const range = sheet.getDataRange();
+  const [, ...values] = range.getValues();
+  const [headers = [], ...shown] = range.getDisplayValues();
+  const names = headers.map((h) => String(h).trim());
+  const cell = (r, i) => {
+    const v = values[r] && values[r][i];
+    return typeof v === 'number' || typeof v === 'boolean' ? v : shown[r][i];
+  };
+  const result = [];
+  shown.forEach((row, r) => {
+    if (!row.some((text, i) => names[i] && String(text).trim() !== '')) return;
+    const entry = {};
+    names.forEach((name, i) => { if (name) entry[name] = cell(r, i); });
+    result.push(entry);
+  });
+  return result;
 }
 
 // The JSON that would be written, without writing it.
