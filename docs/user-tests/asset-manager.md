@@ -73,12 +73,12 @@ DMC is staffed.
       goes, and the file is in the shared drive's trash (restorable for 30 days).
 - [ ] ⏸ **26. The old test file.** Ask DMC to delete "TEST ONLY - FAKE COMMERCIAL - TEST.mp4".
 
-## Video → Visa vald video
+## Inkorg → Visa och trimma vald video
 
 Set it up first (docs/video-proxy.md).
 
-- [x] **30. Outside the video tabs,** or on the header row. *Expect:* "Välj ett klipp från någon av
-      videoflikarna."
+- [ ] **30. Outside Video Inbox** (Video Assets too), or on the header row. *Expect:* "Välj ett
+      klipp i fliken Video Inbox."
 - [x] **31. A clip seen for the first time.** *Expect:* "Startar förhandsvisningen…", then "Gör en
       förhandsvisning av klippet… n %", then the clip plays. Note how long it took and how long the clip is.
 - [x] **32. The same clip again.** *Expect:* it plays within seconds.
@@ -129,11 +129,9 @@ Use clips you can spare.
         restarts at 00:00:00:00, and the picture matches), with a green line saying it is trimmed.
 - [ ] **46. In Drive** (Manage versions). *Expect:* two versions, the older one the original; the
       file's ID, name and folder unchanged.
-- [ ] **47. In the sheet.** *Expect:* Duration in Video Assets updated at once; a clip in Video Inbox
-      is probed again and validated.
+- [ ] **47. In the sheet.** *Expect:* the clip's Video Inbox row is probed again ("Queued …"), with
+      the new Duration, and validated.
 - [ ] **48. Trim an H.264 MP4.** *Expect:* the same, and it plays everywhere it played before.
-- [ ] **49. A clip sent to Playout.** *Expect:* the question warns that the trimmed clip is not sent
-      again by itself.
 - [ ] **50. Ångra trim…** *Expect:* a question, then the original back (its length and picture), and
       Drive has three versions.
 - [ ] **51. Changed meanwhile.** Open a clip, upload a new version of it in Drive, then Spara trim.
@@ -141,6 +139,17 @@ Use clips you can spare.
 - [ ] **52. Close the window during a trim, and open the clip again.** *Expect:* the window shows the
       trim's progress, then the trimmed clip.
 - [ ] 👥 **53. A colleague trims a clip.** *Expect:* it works; Ångra trim names who trimmed it.
+
+### Proxies in advance, and leaving the inbox
+
+- [ ] **54. A new video in Inbox/Video.** *Expect:* Ready to trim says "Waiting to start job...",
+      then "Working on it...", then "Yes"; once it says Yes, the window opens it at once.
+- [ ] **54b. Videos already in the inbox.** Inkorg → Uppdatera inkorgarna. *Expect:* each gets "Yes"
+      (proxy there) or starts as above. Clear one cell and refresh: it is looked at again.
+- [ ] **54c. Trim a clip.** *Expect:* its Ready to trim says "Working on it...", then "Yes".
+- [ ] **55. Move a trimmed clip to production.** *Expect:* in Drive (Manage versions) it has one
+      version; it no longer has a proxy (the bucket's `proxies/<its ID>-…` are gone).
+- [ ] **56. Delete a clip from the inbox.** *Expect:* its proxies are gone; the file is in the trash.
 
 ## Other users 👥
 

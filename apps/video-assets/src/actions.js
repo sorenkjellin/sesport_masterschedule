@@ -178,6 +178,7 @@ function runInboxAction_(list, sheet, row, choice) {
     if (choice === DELETE_CHOICE) {
       file.setTrashed(true);
       done = `"${name}" ligger nu i papperskorgen`;
+      if (list.probe) leaveInbox_(id, false);
     } else {
       // Only an approved video may be moved, whatever was typed or pasted.
       if (list.probe && !/^Approved for/.test(sheet.getRange(row, nameCol).getNote())) {
@@ -191,6 +192,7 @@ function runInboxAction_(list, sheet, row, choice) {
         // A re-upload: what is in production stays; the inbox copy goes.
         file.setTrashed(true);
         done = `"${name}" fanns redan i ${choice} med samma innehåll: inkorgens kopia ligger nu i papperskorgen`;
+        if (list.probe) leaveInbox_(id, false);
       } else {
         const newName = freeFileName_(target, file);
         // The probe results go with the video (mediaProbe.js), so Video Assets need not probe it.
@@ -199,6 +201,8 @@ function runInboxAction_(list, sheet, row, choice) {
           if (Object.keys(props).length) setDriveProperties_(file.getId(), props);
         }
         if (newName !== file.getName()) file.setName(newName);
+        // Production gets one version: the older ones (a trim's original) and the proxies go.
+        if (list.probe) leaveInbox_(id, true);
         file.moveTo(target);
         done = newName === name ? `"${name}" är flyttad till ${choice}` : `"${name}" är flyttad till ${choice} som "${newName}"`;
       }

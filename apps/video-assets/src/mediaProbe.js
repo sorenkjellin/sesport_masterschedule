@@ -34,8 +34,8 @@ function isProbeable_(mimeType) {
 /**
  * Starts the probe job for the videos in files (rows of sheet, in order, as from listDriveFiles_)
  * whose "Probe status" (in statuses, same order) is empty, and marks them "Queued <time>".
- * Returns { started } (how many), or { started: 0, error } when the job could not be started; the
- * statuses are then left empty, so the next rebuild tries again.
+ * Returns { started (how many), ids (their Drive IDs) }, or { started: 0, ids: [], error } when the
+ * job could not be started; the statuses are then left empty, so the next rebuild tries again.
  */
 function startProbes_(sheet, files, statuses) {
   const statusCol = INBOX_HEADERS.length + PROBE_HEADERS.length; // A-E, then F-P: P
@@ -43,7 +43,7 @@ function startProbes_(sheet, files, statuses) {
   files.forEach(function (f, i) {
     if (isProbeable_(f.mimeType) && !String(statuses[i] || '').trim()) todo.push(i);
   });
-  if (!todo.length) return { started: 0 };
+  if (!todo.length) return { started: 0, ids: [] };
   try {
     runCloudRunJob_(probeJob_(), {
       env: { FILE_IDS: todo.map(function (i) { return files[i].id; }).join(','),
@@ -52,11 +52,11 @@ function startProbes_(sheet, files, statuses) {
     });
   } catch (e) {
     console.log('The probe job did not start: ' + e.message);
-    return { started: 0, error: e.message };
+    return { started: 0, ids: [], error: e.message };
   }
   const queued = 'Queued ' + Utilities.formatDate(new Date(), TIME_ZONE, 'yyyy-MM-dd HH:mm');
   todo.forEach(function (i) { sheet.getRange(i + 2, statusCol).setValue(queued); });
-  return { started: todo.length };
+  return { started: todo.length, ids: todo.map(function (i) { return files[i].id; }) };
 }
 
 // --- Results stored on the file (Drive properties) --------------------------------------------------

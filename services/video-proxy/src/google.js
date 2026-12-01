@@ -12,10 +12,12 @@ const { Readable } = require('node:stream');
 
 const DRIVE = 'https://www.googleapis.com/drive/v3/files/';
 const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files/';
+const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const STORAGE_UPLOAD = 'https://storage.googleapis.com/upload/storage/v1/b/';
 // Drive with write access: a trim uploads a new version of the clip. What the job may touch is still
 // decided by what is shared with its service account.
-const SCOPES = ['https://www.googleapis.com/auth/drive', 'https://www.googleapis.com/auth/devstorage.read_write'];
+const SCOPES = ['https://www.googleapis.com/auth/drive', 'https://www.googleapis.com/auth/devstorage.read_write',
+  'https://www.googleapis.com/auth/spreadsheets'];
 const METADATA_TOKEN = 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token';
 
 /** An access token for the job's service account (the metadata server renews them before they expire). */
@@ -139,7 +141,55 @@ function googleApi(options = {}) {
     return call(DRIVE + encodeURIComponent(fileId) + '/revisions/' + encodeURIComponent(revisionId) + '?alt=media');
   }
 
-  return { token, uploadFile, writeJson, getFile, uploadNewVersion, downloadRevision };
+  /**
+   * A write(fileId, values) function: values maps column headers to what goes in them, written in
+   * one request to the row whose column A holds fileId. Rows and headers are looked up on every
+   * write, so the row is found after the tab has been rebuilt. Resolves false when fileId has no row.
+   * (As in services/media-probe/src/google.js.)
+   */
+  function sheetRow({ spreadsheetId, sheetName }) {
+    const base = SHEETS + encodeURIComponent(spreadsheetId) + '/values';
+    const range = (r) => `'${sheetName.replace(/'/g, "''")}'!${r}`;
+    return async function write(fileId, values) {
+      const res = await call(`${base}:batchGet?ranges=${encodeURIComponent(range('1:1'))}&ranges=${encodeURIComponent(range('A:A'))}`);
+      const [headerRows, ids] = (await res.json()).valueRanges.map((v) => v.values || []);
+      const headers = (headerRows[0] || []).map((h) => String(h).trim().toLowerCase());
+      const row = ids.findIndex((v, i) => i > 0 && v[0] === fileId);
+      if (row < 0) return false;
+      const data = Object.keys(values).map((name) => {
+        const col = headers.indexOf(name.toLowerCase());
+        if (col < 0) throw new Error(`No "${name}" column in ${sheetName}`);
+        return { range: range(columnLetter(col + 1) + (row + 1)), values: [[values[name]]] };
+      });
+      await call(`${base}:batchUpdate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ valueInputOption: 'RAW', data }),
+      });
+      return true;
+    };
+  }
+
+  /** A JSON object in the bucket, or null when it is not there. */
+  async function readJson(bucket, object) {
+    try {
+      const res = await call('https://storage.googleapis.com/storage/v1/b/' + encodeURIComponent(bucket) + '/o/' +
+        encodeURIComponent(object) + '?alt=media');
+      return await res.json();
+    } catch (e) {
+      if (e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  return { token, uploadFile, writeJson, readJson, getFile, uploadNewVersion, downloadRevision, sheetRow };
 }
 
-module.exports = { googleApi, driveRelay, driveDownloadUrl };
+/** 1 -> "A", 27 -> "AA" */
+function columnLetter(col) {
+  let s = '';
+  for (let n = col; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s;
+}
+
+module.exports = { googleApi, driveRelay, driveDownloadUrl, columnLetter };

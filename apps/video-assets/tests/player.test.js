@@ -36,7 +36,7 @@ const VIDEO = { id: 'vid1', name: 'Mål.mov', mimeType: 'video/quicktime' };
 const MXF = { id: 'mxf1', name: 'a.mxf', mimeType: 'application/mxf' };
 const TEXT = { id: 'txt1', name: 'notes.txt', mimeType: 'text/plain' };
 
-function project({ sheetName = 'Video Assets', rows = [['vid1', 'Mål.mov'], ['txt1', 'notes.txt'], ['gone', 'gone.mov'], ['', '']], props = PROPS,
+function project({ sheetName = 'Video Inbox', rows = [['vid1', 'Mål.mov'], ['txt1', 'notes.txt'], ['gone', 'gone.mov'], ['', '']], props = PROPS,
   fetch, files = {}, runCode = 200, extraSheets = [] } = {}) {
   const sheet = new FakeSheet(sheetName, [['Drive file ID', 'Name'], ...rows]);
   const ss = fakeSpreadsheet([sheet, ...extraSheets]);
@@ -44,6 +44,9 @@ function project({ sheetName = 'Video Assets', rows = [['vid1', 'Mål.mov'], ['t
   const dialogs = [];
   const started = [];
   const cache = {};
+  const updates = [];
+  const removed = [];
+  const revisions = {};
   const ui = { ButtonSet: { OK: 'OK' }, alert: (title, text) => alerts.push({ title, text }),
     showModalDialog: (html, title) => dialogs.push({ html, title }) };
   const driveFiles = Object.assign({
@@ -65,34 +68,45 @@ function project({ sheetName = 'Video Assets', rows = [['vid1', 'Mål.mov'], ['t
     },
     globals: {
       SpreadsheetApp: { getActiveSpreadsheet: () => ss, getActive: () => ss, getUi: () => ui },
-      Drive: { Files: { get: (id) => { if (!driveFiles[id]) throw new Error('File not found: ' + id); return driveFiles[id]; } } },
+      Drive: {
+        Files: {
+          get: (id) => { if (!driveFiles[id]) throw new Error('File not found: ' + id); return driveFiles[id]; },
+          update: (resource, id) => { updates.push({ id, properties: resource.properties }); return { id }; },
+        },
+        Revisions: {
+          list: (id) => ({ revisions: (revisions[id] || []).map((r) => ({ id: r })) }),
+          remove: (id, rev) => { removed.push(rev); revisions[id] = revisions[id].filter((r) => r !== rev); },
+        },
+      },
       CacheService: { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => { cache[k] = v; } }) },
       HtmlService: { createTemplateFromFile: (name) => ({ name, evaluate() { const t = this; return { setWidth() { return this; }, setHeight() { return this; }, template: t }; } }) },
     },
   });
   ss.getActiveSheet = () => sheet;
-  return { gas, sheet, alerts, dialogs, started, cache };
+  return { gas, sheet, alerts, dialogs, started, cache, updates, removed, revisions };
 }
 
-test('outside the video tabs, or on a row that is no clip, the menu says to pick a clip', () => {
-  const other = project({ sheetName: 'Video Profiles' });
-  other.sheet.getActiveRange = () => other.sheet.getRange(2, 1);
-  other.gas.showSelectedVideo();
-  assert.deepEqual(other.alerts, [{ title: 'Visa video', text: 'Välj ett klipp från någon av videoflikarna.' }]);
-  assert.equal(other.dialogs.length, 0);
+test('outside Video Inbox (Video Assets too), or on a row that is no clip, the menu says to pick a clip in the inbox', () => {
+  for (const sheetName of ['Video Profiles', 'Video Assets']) {
+    const other = project({ sheetName });
+    other.sheet.getActiveRange = () => other.sheet.getRange(2, 1);
+    other.gas.showSelectedVideo();
+    assert.deepEqual(other.alerts, [{ title: 'Visa video', text: 'Välj ett klipp i fliken Video Inbox.' }]);
+    assert.equal(other.dialogs.length, 0);
+  }
 
   const { gas, sheet } = project();
   const pick = (row) => gas.selectedVideo_(sheet, sheet.getRange(row, 1)).error;
-  assert.equal(pick(1), 'Välj ett klipp från någon av videoflikarna.', 'the header row');
-  assert.equal(pick(5), 'Välj ett klipp från någon av videoflikarna.', 'an empty row');
-  assert.equal(pick(9), 'Välj ett klipp från någon av videoflikarna.', 'below the list');
+  assert.equal(pick(1), 'Välj ett klipp i fliken Video Inbox.', 'the header row');
+  assert.equal(pick(5), 'Välj ett klipp i fliken Video Inbox.', 'an empty row');
+  assert.equal(pick(9), 'Välj ett klipp i fliken Video Inbox.', 'below the list');
   assert.equal(pick(3), '"notes.txt" är ingen video.');
   assert.equal(pick(4), '"gone.mov" finns inte längre i Drive. Uppdatera listan.');
 });
 
-test('a clip in Video Assets or Video Inbox opens the player with its ID and name', () => {
-  for (const sheetName of ['Video Assets', 'Video Inbox']) {
-    const { gas, sheet, alerts, dialogs } = project({ sheetName });
+test('a clip in Video Inbox opens the player with its ID and name', () => {
+  {
+    const { gas, sheet, alerts, dialogs } = project();
     sheet.getActiveRange = () => sheet.getRange(2, 3); // any cell on the row
     gas.showSelectedVideo();
     assert.deepEqual(alerts, []);
@@ -184,7 +198,7 @@ const PROFILE_SHEET = () => new FakeSheet('Video Profiles', [
 const PROBED = { 'sesport.duration': '1900', 'sesport.codec': 'ProRes 422 HQ', 'sesport.frameRate': '25', 'sesport.width': '1920' };
 
 test('the length rules: the profiles that allow all but the length, with their limits in seconds', () => {
-  const { gas } = project({ extraSheets: [PROFILE_SHEET()] });
+  const { gas } = project({ sheetName: 'Other', extraSheets: [PROFILE_SHEET()] });
   assert.deepEqual(JSON.parse(JSON.stringify(gas.lengthRules_(PROBED))), { probed: true, profiles: [
     { name: 'Editorial', min: null, max: 1800 },
     { name: 'Long form', min: 1200, max: 7200 },
@@ -196,7 +210,7 @@ test('the length rules: the profiles that allow all but the length, with their l
 });
 
 test('the length rules: a clip without stored results, or no profiles tab', () => {
-  const { gas } = project({ extraSheets: [PROFILE_SHEET()] });
+  const { gas } = project({ sheetName: 'Other', extraSheets: [PROFILE_SHEET()] });
   assert.deepEqual(JSON.parse(JSON.stringify(gas.lengthRules_({}))), { probed: false, profiles: [] });
   const none = project();
   assert.deepEqual(JSON.parse(JSON.stringify(none.gas.lengthRules_(PROBED))), { probed: true, profiles: [] });
@@ -204,7 +218,7 @@ test('the length rules: a clip without stored results, or no profiles tab', () =
 
 test('a proxy that is there comes with the length rules, read from the file\'s stored results', () => {
   const info = { state: 'done', fps: '25/1', frames: 47500, start: 0, width: 1280, height: 720, updated: '2026-11-30T10:00:00Z' };
-  const { gas } = project({ fetch: statusFetch(info), extraSheets: [PROFILE_SHEET()],
+  const { gas } = project({ sheetName: 'Other', fetch: statusFetch(info), extraSheets: [PROFILE_SHEET()],
     files: { vid1: { id: 'vid1', name: 'Mål.mov', mimeType: 'video/quicktime', md5Checksum: '0123456789abcdef', properties: PROBED } } });
   const r = gas.videoProxy('vid1');
   assert.deepEqual([...r.rules.profiles.map((p) => p.name)], ['Editorial', 'Long form']);
@@ -217,16 +231,13 @@ const MD5 = '0123456789abcdef0123';
 const envOf = (started) => Object.fromEntries(started.overrides.containerOverrides[0].env.map((e) => [e.name, e.value]));
 const fresh = () => new Date(Date.now() - 5000).toISOString();
 
-test('the window learns what it needs to trim: the content, whether it can be undone, and where it was sent', () => {
-  const sheet = new FakeSheet('Video Assets', [['Drive file ID', 'Name', 'Drive modified', 'Size', 'Path', 'Duration', 'Action', 'Recipient status'],
-    ['vid1', 'Mål.mov', '', '', '', '', '', 'Playout: Skickad 2026-11-30 09:00']]);
-  const { gas } = project({ fetch: statusFetch(DONE), extraSheets: [],
+test('the window learns what it needs to trim: the content, and whether it can be undone', () => {
+  const { gas } = project({ fetch: statusFetch(DONE),
     files: { vid1: { id: 'vid1', name: 'Mål.mov', mimeType: 'video/quicktime', md5Checksum: MD5, size: '100',
       properties: { 'sesport.trimmedFrom': 'rev-1', 'sesport.trimmedAt': '2026-11-30T09:30:00Z', 'sesport.trimmedBy': 'a@b' } } } });
-  gas.SpreadsheetApp.getActiveSpreadsheet().getSheetByName = (n) => (n === 'Video Assets' ? sheet : null);
   const r = gas.videoProxy('vid1');
   assert.deepEqual(JSON.parse(JSON.stringify(r.file)), { md5: MD5, canUndo: true, trimmedAt: '2026-11-30T09:30:00Z', trimmedBy: 'a@b',
-    trimmable: true, recipient: 'Playout: Skickad 2026-11-30 09:00' });
+    trimmable: true });
 });
 
 test('Spara trim starts the job in trim mode with the frames, the content it saw and a run ID', () => {
@@ -281,17 +292,16 @@ test('following a trim: starting until this run reports, its progress, and an er
   assert.match(gas.trimStatus('vid1', 'run-2').message, /Trimningen startade inte/);
 });
 
-test('a finished trim: the clip is probed again and its Duration in Video Assets updated, once', () => {
-  const assets = new FakeSheet('Video Assets', [['Drive file ID', 'Name', 'Drive modified', 'Size', 'Path', 'Duration', 'Action', 'Recipient status'],
-    ['other', 'b.mov'], ['vid1', 'Mål.mov', '', '', '', 0.5]]);
+test('a finished trim: the clip is probed again into its Video Inbox row, once', () => {
+  const headers = ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', 'Frame rate', 'Width', 'Height', 'Codec', 'Mbit',
+    'Scan', 'Bit depth', 'Alpha', 'Audio', 'Probe status'];
+  const inbox = new FakeSheet('Video Inbox', [headers, ['other', 'b.mov'], ['vid1', 'Mål.mov', '', '', '', '', '', '', '', '', '', '', '', '', '', 'Probed 2026-11-30 09:00']]);
   const trim = { state: 'done', action: 'trim', run: 'run-1', md5: 'new', seconds: 2, updated: fresh() };
-  const { gas, started } = project({ sheetName: 'Video Inbox', rows: [], fetch: statusFetch(DONE, [], trim), extraSheets: [assets],
-    files: { vid1: { id: 'vid1', name: 'Mål.mov', mimeType: 'video/quicktime', md5Checksum: 'new', properties: { 'sesport.duration': '2' } } } });
-  gas.fakes.properties.setProperty('DMC_GCP_PROJECT', 'sesport');
+  const { gas, started } = project({ sheetName: 'Video Profiles', rows: [], fetch: statusFetch(DONE, [], trim), extraSheets: [inbox] });
   assert.equal(gas.trimStatus('vid1', 'run-1').state, 'done');
-  assert.equal(assets.getRange(3, 6).getValue(), 2 / 86400);
   assert.equal(started.length, 1);
-  assert.deepEqual(envOf(started[0]), { FILE_IDS: 'vid1', TARGET: 'drive', REQUESTED_BY: 'user@example.com' });
+  assert.deepEqual(envOf(started[0]), { FILE_IDS: 'vid1', REQUESTED_BY: 'user@example.com' });
+  assert.match(inbox.getRange(3, 16).getValue(), /^Queued /);
   gas.trimStatus('vid1', 'run-1');
   assert.equal(started.length, 1, 'once');
 });
@@ -299,4 +309,54 @@ test('a finished trim: the clip is probed again and its Duration in Video Assets
 test('a clip being trimmed opens as "trimming", so the window follows the trim', () => {
   const { gas } = project({ fetch: statusFetch(DONE, [], { state: 'working', action: 'trim', run: 'r', updated: fresh() }) });
   assert.deepEqual(JSON.parse(JSON.stringify(gas.videoProxy('vid1'))), { state: 'trimming' });
+});
+
+// --- Proxies in advance, and leaving the inbox -------------------------------------------------------
+
+test('Ready to trim: an empty cell gets "Yes" when the proxy is there, else the job ("Waiting to start job..."); others are left alone', () => {
+  const inbox = new FakeSheet('Video Inbox', [['Drive file ID', 'Name', 'Probe status', 'Ready to trim'],
+    ['vid1', 'Mål.mov', '', ''], ['mxf1', 'a.mxf', '', ''], ['txt1', 'notes.txt', '', ''], ['vid2', 'b.mov', '', 'Working on it...'],
+    ['gone', 'gone.mov', '', '']]);
+  const { gas, started } = project({ sheetName: 'Other', extraSheets: [inbox],
+    fetch: (url) => (url.includes('/proxies/mxf1-') ? { code: 200, body: DONE } : { code: 404, body: '<Error><Code>NoSuchKey</Code></Error>' }) });
+  const files = [{ id: 'vid1', mimeType: 'video/quicktime' }, { id: 'mxf1', mimeType: 'application/mxf' }, { id: 'txt1', mimeType: 'text/plain' },
+    { id: 'vid2', mimeType: 'video/quicktime' }, { id: 'gone', mimeType: 'video/quicktime' }];
+  assert.equal(gas.startInboxProxies_(inbox, files, ['', '', '', 'Working on it...', '']), 1);
+  assert.deepEqual(started.map((r) => envOf(r).FILE_ID), ['vid1']);
+  assert.deepEqual(inbox.getRange(2, 4, 5, 1).getValues().map((r) => r[0]),
+    ['Waiting to start job...', 'Yes', '', 'Working on it...', ''], 'gone: Drive does not know it, so left empty for the next try');
+  const off = project({ sheetName: 'Other', props: { DMC_GCP_PROJECT: 'sesport' }, extraSheets: [inbox] });
+  assert.equal(off.gas.startInboxProxies_(inbox, files, ['', '', '', '', '']), 0, 'not set up: nothing');
+});
+
+test('the window starting a proxy writes "Waiting to start job..." in the clip\'s row', () => {
+  const inbox = new FakeSheet('Video Inbox', [['Drive file ID', 'Name', 'Ready to trim'], ['vid1', 'Mål.mov', '']]);
+  const { gas } = project({ sheetName: 'Other', extraSheets: [inbox] });
+  assert.equal(gas.videoProxy('vid1').state, 'starting');
+  assert.equal(inbox.getRange(2, 3).getValue(), 'Waiting to start job...');
+});
+
+test('leaving the inbox for production: the older versions, the trim\'s properties and the proxies go', () => {
+  const calls = [];
+  const { gas, updates, removed, revisions } = project({ fetch: (url, options) => {
+    calls.push(`${(options.method || 'get').toUpperCase()} ${decodeURIComponent(url.replace('https://storage.googleapis.com/storage/v1/b/proxies-bucket/o', ''))}`);
+    if (url.includes('prefix=proxies')) return { code: 200, body: { items: [{ name: 'proxies/vid1-aaa.mp4' }, { name: 'proxies/vid1-aaa.json' }] } };
+    if (url.includes('prefix=trims')) return { code: 200, body: { items: [{ name: 'trims/vid1.json' }] } };
+    return { code: 204, body: '' };
+  } });
+  revisions.vid1 = ['rev-1', 'rev-2', 'rev-3'];
+  assert.deepEqual(JSON.parse(JSON.stringify(gas.leaveInbox_('vid1', true))), { versions: 2, objects: 3 });
+  assert.deepEqual(removed, ['rev-1', 'rev-2'], 'all but the newest');
+  assert.deepEqual(JSON.parse(JSON.stringify(updates[0].properties)), { 'sesport.trimmedFrom': null, 'sesport.trimmedFromMd5': null, 'sesport.trimmedFromDuration': null,
+    'sesport.trimmedAt': null, 'sesport.trimmedBy': null, 'sesport.trim': null });
+  assert.deepEqual(calls, ['GET ?fields=items(name)&prefix=proxies/vid1-', 'GET ?fields=items(name)&prefix=trims/vid1.',
+    'DELETE /proxies/vid1-aaa.mp4', 'DELETE /proxies/vid1-aaa.json', 'DELETE /trims/vid1.json']);
+});
+
+test('leaving the inbox by Delete keeps the versions; failures are logged and never stop it', () => {
+  const { gas, removed, revisions } = project({ fetch: () => ({ code: 403, body: 'forbidden' }) });
+  revisions.vid1 = ['rev-1', 'rev-2'];
+  assert.deepEqual(JSON.parse(JSON.stringify(gas.leaveInbox_('vid1', false))), { versions: 0, objects: 0 });
+  assert.deepEqual(removed, []);
+  assert.ok(gas.fakes.logs.some((l) => l.includes('The proxies of vid1 were not deleted')));
 });

@@ -129,9 +129,11 @@ test('end to end: a ProRes clip is trimmed to exactly its frames 20–69, and th
   const files = { F: { id: 'F', name: 'Mål.mov', md5Checksum: 'm1', headRevisionId: 'rev-1', properties: { 'sesport.duration': '4' } } };
   const api = fakeApi(files, dir);
   try {
+    const trimReadies = [];
     const done = await trim({ fileId: 'F', bucket: 'b', object: 'trims/F', inFrame: 20, outFrame: 69, expectedMd5: 'm1', requestedBy: 'a@b' },
       { api, source: drive.url, tmpDir: dir, make: (o) => require('../src/proxy').makeProxy(Object.assign(o, { burnIn: DRAWTEXT })),
-        now: () => new Date('2026-11-30T12:00:00Z') });
+        now: () => new Date('2026-11-30T12:00:00Z'), ready: async (id, text) => trimReadies.push(text) });
+    assert.deepEqual(trimReadies, ['Working on it...', 'Yes'], 'Ready to trim follows the trim and its new proxy');
     assert.deepEqual(done, { state: 'done', action: 'trim', md5: 'new-md5-1', frames: 50, seconds: 2 });
     const up = api.uploads[0];
     assert.deepEqual(frameHashes(up.kept), frameHashes(original).slice(20, 70), 'exactly frames 20–69, unchanged');
@@ -153,7 +155,11 @@ test('end to end: a ProRes clip is trimmed to exactly its frames 20–69, and th
       assert.equal(rev, 'rev-1');
       return new Response(original1, { headers: { 'content-length': String(original1.length), 'content-type': 'video/quicktime' } });
     };
-    const undone = await undo({ fileId: 'F', bucket: 'b', object: 'trims/F', expectedMd5: 'new-md5-1', runId: 'r2' }, { api });
+    api.readJson = async (bucket, object) => (object === proxyObject('F', 'new-md5-2') + '.json' ? { state: 'done' } : null);
+    const readies = [];
+    const undone = await undo({ fileId: 'F', bucket: 'b', object: 'trims/F', expectedMd5: 'new-md5-1', runId: 'r2' },
+      { api, ready: async (id, text) => readies.push(text) });
+    assert.deepEqual(readies, ['Yes'], 'the original\'s proxy is there: ready at once');
     assert.equal(api.writes[api.writes.length - 1].value.run, 'r2', 'the status names the run');
     assert.deepEqual(undone, { state: 'done', action: 'undo', md5: 'new-md5-2' });
     assert.ok(fs.readFileSync(api.uploads[1].kept).equals(original1), 'the original, byte for byte');
@@ -254,4 +260,12 @@ test('a new version: a resumable upload with the properties, then the content wi
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test('Ready to trim: a failed trim leaves it empty, for the next rebuild to sort out', async () => {
+  const api = fakeApi({ F: { id: 'F', name: 'a.mov', md5Checksum: 'other', properties: {} } }, os.tmpdir());
+  const readies = [];
+  await assert.rejects(trim({ fileId: 'F', bucket: 'b', object: 'trims/F', inFrame: 0, outFrame: 9, expectedMd5: 'm1' },
+    { api, ready: async (id, text) => readies.push(text) }));
+  assert.deepEqual(readies, ['']);
 });

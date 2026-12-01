@@ -147,6 +147,10 @@ function runPostDeployTests() {
       throw new Error(`job ${cfg.name} writes to bucket ${env.BUCKET || '(none)'}, not PROXY_BUCKET ${bucket}; ` +
         'set BUCKET in services/video-proxy/job.env and run scripts/deploy-video-proxy.sh');
     }
+    if (env.SPREADSHEET_ID !== ss.getId()) {
+      throw new Error(`job ${cfg.name} writes Ready to trim to spreadsheet ${env.SPREADSHEET_ID || '(none)'}, not this one ` +
+        `(${ss.getId()}); set SPREADSHEET_ID in services/video-proxy/job.env and run scripts/deploy-video-proxy.sh`);
+    }
     const problems = [];
     if (cloudRunJobPermissions_(cfg, ['run.jobs.runWithOverrides']).indexOf('run.jobs.runWithOverrides') < 0) {
       problems.push(`${Session.getEffectiveUser().getEmail()} may not start the job; grant roles/run.jobsExecutorWithOverrides on ${cfg.name}`);
@@ -162,6 +166,14 @@ function runPostDeployTests() {
     } catch (e) { /* reported by "Drive: watched asset folder" */ }
     const unchecked = [];
     if (account) {
+      // Editor of this spreadsheet: the job writes Ready to trim in Video Inbox.
+      try {
+        if (driveRoleRank_(driveRoleOf_(ss.getId(), account)) < driveRoleRank_('writer')) {
+          problems.push(`this spreadsheet is not shared with ${account} as Editor (it writes Ready to trim)`);
+        }
+      } catch (e) {
+        unchecked.push('sharing of this spreadsheet not checked');
+      }
       folders.forEach(function (f) {
         let role;
         try {
@@ -179,7 +191,7 @@ function runPostDeployTests() {
     if (problems.length) throw new Error(problems.join('; '));
     const last = job.latestCreatedExecution || {};
     const detail = `${cfg.name} in ${cfg.project}/${cfg.region} writes to gs://${bucket}; you may start it` +
-      (account && folders.length ? `; ${account} can edit ${folders.map(function (f) { return '"' + f.getName() + '"'; }).join(' and ')}` : '') +
+      (account && folders.length ? `; ${account} can edit this spreadsheet, ${folders.map(function (f) { return '"' + f.getName() + '"'; }).join(' and ')}` : '') +
       `; ${last.createTime ? `last run ${last.createTime}${last.completionStatus ? ' ' + last.completionStatus : ''}` : 'never run'}`;
     return unchecked.length ? { warn: detail + '; ' + unchecked.join('; ') } : detail;
   });

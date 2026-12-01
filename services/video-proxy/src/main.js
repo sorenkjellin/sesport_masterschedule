@@ -19,7 +19,13 @@
 //
 // The bucket's lifecycle rule deletes everything in it after 30 days.
 //
-// Settings (environment variables): BUCKET (set when deploying), MODE, FILE_ID, OBJECT,
+// When SPREADSHEET_ID is set, the clip's "Ready to trim" cell in Video Inbox follows along (as the
+// probe job writes Probe status): "Working on it..." while its proxy is being made (or the clip
+// trimmed), "Yes" once the proxy is there, "Error: …" when making it failed. A clip with no row
+// there (gone from the inbox) is skipped.
+//
+// Settings (environment variables): BUCKET and SPREADSHEET_ID (set when deploying), SHEET_NAME
+// (default Video Inbox), MODE, FILE_ID, OBJECT,
 // REQUESTED_BY, and for trim IN_FRAME, OUT_FRAME and EXPECTED_MD5, for undo EXPECTED_MD5, and
 // RUN_ID, written in the status so the window knows it is this run's (set per run), FONT_FILE (set
 // in the Dockerfile).
@@ -36,6 +42,26 @@ const PROGRESS_EVERY_MS = 10000;
 const TRIM_KEYS = ['sesport.trimmedFrom', 'sesport.trimmedFromMd5', 'sesport.trimmedFromDuration', 'sesport.trimmedAt',
   'sesport.trimmedBy', 'sesport.trim'];
 const CONTENT_TYPES = { mov: 'video/quicktime', mp4: 'video/mp4', mxf: 'application/mxf' };
+// The Video Inbox column, and what it says (the Asset Manager writes "Waiting to start job..." when
+// it starts the job: apps/video-assets/src/player.js).
+const READY_HEADER = 'Ready to trim';
+const READY = { working: 'Working on it...', yes: 'Yes' };
+
+/**
+ * A ready(fileId, text) function writing the clip's Ready to trim cell; a failure is only logged
+ * (the cell is a courtesy). No sheet: does nothing.
+ */
+function readyWriter(api, sheet) {
+  if (!sheet) return async () => {};
+  const write = api.sheetRow(sheet);
+  return async (fileId, text) => {
+    try {
+      if (!(await write(fileId, { [READY_HEADER]: text }))) console.log(`${fileId} is not in ${sheet.sheetName}: ${READY_HEADER} not written`);
+    } catch (e) {
+      console.warn(`${READY_HEADER} not written for ${fileId}: ${e.message}`);
+    }
+  };
+}
 
 /** A status writer for bucket/object: write(value) adds the time, and the run's ID when given. */
 function statusWriter(api, bucket, object, now, runId) {
@@ -62,22 +88,25 @@ function throttled(write) {
  * deps: api (googleApi()), relay (driveRelay), make (makeProxy), now, tmpDir, fontFile, source.
  */
 async function run({ fileId, bucket, object }, { api, relay = driveRelay, make = makeProxy, now = () => new Date(),
-  tmpDir = os.tmpdir(), fontFile = '', source } = {}) {
+  tmpDir = os.tmpdir(), fontFile = '', source, ready = async () => {} } = {}) {
   const status = statusWriter(api, bucket, object + '.json', now);
   const output = path.join(tmpDir, `proxy-${process.pid}-${Date.now()}.mp4`);
   let relayed;
   try {
     await status({ state: 'working', percent: 0 });
+    await ready(fileId, READY.working);
     relayed = await relay({ fileId, source, token: api.token });
     const progress = throttled((percent) => status({ state: 'working', percent }));
     const info = await make({ input: relayed.url, output, fontFile, onProgress: progress.report });
     await progress.flush();
     await api.uploadFile(bucket, object + '.mp4', output, 'video/mp4');
     await status(Object.assign({ state: 'done' }, info));
+    await ready(fileId, READY.yes);
     console.log(`Made gs://${bucket}/${object}.mp4: ${info.frames} frames at ${info.fps}, ${info.width}x${info.height}`);
     return info;
   } catch (e) {
     console.error(`Failed to make the proxy of ${fileId}: ${e.message}`);
+    await ready(fileId, 'Error: ' + e.message.slice(0, 300));
     try {
       await status({ state: 'error', message: e.message.slice(0, 500) });
     } catch (e2) {
@@ -103,7 +132,8 @@ class Refusal extends Error {}
  * proxy. deps as for run, plus exec (runs ffmpeg and ffprobe; tests replace it).
  */
 async function trim({ fileId, bucket, object, inFrame, outFrame, expectedMd5, requestedBy, runId }, { api, relay = driveRelay,
-  make = makeProxy, exec = runCommand, now = () => new Date(), tmpDir = os.tmpdir(), fontFile = '', source } = {}) {
+  make = makeProxy, exec = runCommand, now = () => new Date(), tmpDir = os.tmpdir(), fontFile = '', source,
+  ready = async () => {} } = {}) {
   const status = statusWriter(api, bucket, object + '.json', now, runId);
   let relayed;
   let output;
@@ -115,6 +145,7 @@ async function trim({ fileId, bucket, object, inFrame, outFrame, expectedMd5, re
       throw new Refusal('Klippet har ändrats sedan fönstret öppnades. Stäng och öppna det igen.');
     }
     const { format, ext } = formatOf(file.name);
+    await ready(fileId, READY.working);
     output = path.join(tmpDir, `trim-${process.pid}-${Date.now()}${ext}`);
     relayed = await relay({ fileId, source, token: api.token });
     const original = describeForTrim(JSON.parse(await exec('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams',
@@ -157,6 +188,7 @@ async function trim({ fileId, bucket, object, inFrame, outFrame, expectedMd5, re
     console.log(`Uploaded the trimmed "${file.name}" as a new version (${updated.md5Checksum}); the old one is revision ${before.headRevisionId}`);
     // The new version's proxy, from the local file: the window can show it at once.
     await status({ state: 'working', action: 'trim', step: 'proxy', percent: 0 });
+    let proxied = false;
     try {
       const target = proxyObject(fileId, updated.md5Checksum);
       const proxyStatus = statusWriter(api, bucket, target + '.json', now);
@@ -165,18 +197,23 @@ async function trim({ fileId, bucket, object, inFrame, outFrame, expectedMd5, re
         const info = await make({ input: output, output: proxyFile, fontFile });
         await api.uploadFile(bucket, target + '.mp4', proxyFile, 'video/mp4');
         await proxyStatus(Object.assign({ state: 'done' }, info));
+        proxied = true;
       } finally {
         fs.rmSync(proxyFile, { force: true });
       }
     } catch (e) {
       console.warn(`Trimmed, but the new proxy was not made (the window makes it when opened): ${e.message}`);
     }
+    // Empty when there is no proxy yet: the next rebuild of Video Inbox starts one.
+    await ready(fileId, proxied ? READY.yes : '');
     const done = { state: 'done', action: 'trim', md5: updated.md5Checksum, frames: count, seconds: Math.floor(seconds + 1e-6) };
     await status(done);
     return done;
   } catch (e) {
     console.error(`Failed to trim ${fileId}: ${e.message}`);
     await failed(status, 'trim', e);
+    // The clip is as it was. Empty: the next rebuild finds its proxy ("Yes") or makes one.
+    await ready(fileId, '');
     throw e;
   } finally {
     if (relayed) await relayed.close();
@@ -185,7 +222,8 @@ async function trim({ fileId, bucket, object, inFrame, outFrame, expectedMd5, re
 }
 
 /** Puts the version before the last trim of fileId back as its newest version. deps: api, now. */
-async function undo({ fileId, bucket, object, expectedMd5, requestedBy, runId }, { api, now = () => new Date() } = {}) {
+async function undo({ fileId, bucket, object, expectedMd5, requestedBy, runId }, { api, now = () => new Date(),
+  ready = async () => {} } = {}) {
   const status = statusWriter(api, bucket, object + '.json', now, runId);
   try {
     await status({ state: 'working', action: 'undo', step: 'upload', percent: 0 });
@@ -212,6 +250,14 @@ async function undo({ fileId, bucket, object, expectedMd5, requestedBy, runId },
     });
     const done = { state: 'done', action: 'undo', md5: updated.md5Checksum };
     await status(done);
+    // The original's proxy is usually still there; if not, the next rebuild or the window makes it.
+    let proxy = null;
+    try {
+      proxy = await api.readJson(bucket, proxyObject(fileId, updated.md5Checksum) + '.json');
+    } catch (e) {
+      console.warn(`Could not look for the original's proxy: ${e.message}`);
+    }
+    await ready(fileId, proxy && proxy.state === 'done' ? READY.yes : '');
     return done;
   } catch (e) {
     console.error(`Failed to undo the trim of ${fileId}: ${e.message}`);
@@ -238,7 +284,9 @@ async function main(env) {
   console.log(`${mode} of ${env.FILE_ID} (status gs://${env.BUCKET}/${env.OBJECT}.json), requested by ${env.REQUESTED_BY || 'unknown'}`);
   const args = { fileId: env.FILE_ID, bucket: env.BUCKET, object: env.OBJECT, requestedBy: env.REQUESTED_BY,
     expectedMd5: env.EXPECTED_MD5, inFrame: Number(env.IN_FRAME), outFrame: Number(env.OUT_FRAME), runId: env.RUN_ID };
-  const deps = { api: googleApi(), fontFile: env.FONT_FILE || '' };
+  const api = googleApi();
+  const ready = readyWriter(api, env.SPREADSHEET_ID ? { spreadsheetId: env.SPREADSHEET_ID, sheetName: env.SHEET_NAME || 'Video Inbox' } : null);
+  const deps = { api, fontFile: env.FONT_FILE || '', ready };
   if (mode === 'trim') await trim(args, deps);
   else if (mode === 'undo') await undo(args, deps);
   else await run(args, deps);
@@ -251,4 +299,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { run, trim, undo, main, proxyObject, TRIM_KEYS };
+module.exports = { run, trim, undo, main, proxyObject, readyWriter, TRIM_KEYS, READY, READY_HEADER };

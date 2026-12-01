@@ -38,7 +38,8 @@ const PROBE_JOB = {
 const PROXY_SA = 'video-proxy@sesport.iam.gserviceaccount.com';
 const PROXY_JOB = {
   name: 'projects/sesport/locations/europe-north1/jobs/video-proxy',
-  template: { template: { serviceAccount: PROXY_SA, containers: [{ env: [{ name: 'BUCKET', value: 'proxies-bucket' }] }] } },
+  template: { template: { serviceAccount: PROXY_SA, containers: [{ env: [{ name: 'BUCKET', value: 'proxies-bucket' },
+    { name: 'SPREADSHEET_ID', value: 'spreadsheet-id' }] }] } },
 };
 
 // Answers the Google Cloud requests of the DMC code (reading the job, the caller's permissions on
@@ -79,7 +80,7 @@ function fakeDriveSharing(sharing) {
 const sharedWith = (role, email = SA) => [{ type: 'user', emailAddress: email, role }];
 // The spreadsheet ('spreadsheet-id') and the Video folder ('VID') shared as the job needs them.
 const SHARED = {
-  'spreadsheet-id': [...sharedWith('writer'), ...sharedWith('writer', PROBE_SA)],
+  'spreadsheet-id': [...sharedWith('writer'), ...sharedWith('writer', PROBE_SA), ...sharedWith('writer', PROXY_SA)],
   VID: [...sharedWith('reader'), ...sharedWith('writer', PROBE_SA), ...sharedWith('writer', PROXY_SA)], // the probe job stores results there; trims
   INBOXVIDEO: [...sharedWith('writer', PROBE_SA), ...sharedWith('writer', PROXY_SA)], // the probe job stores results on the files; trims
 };
@@ -591,7 +592,7 @@ test('a new file in Inbox/Video lists all of Inbox/Video in "Video Inbox", sorte
   gas.checkForNewAssets();
   assert.equal(gas.fakes.mail.length, 1, 'the mail still goes out');
   const rows = tab('Video Inbox');
-  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS]);
+  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready to trim']);
   assert.deepEqual(rows.slice(1).map((r) => [r[0], r[1], r[5]]), [
     ['v1', 'a.mp4', 2 / 86400], // Drive's 2000 ms, as a Sheets duration (until probed)
     ['v2', 'b.mov', 2 / 86400],
@@ -752,9 +753,9 @@ test('probe results stay with their video when the tab is rebuilt, and probed vi
   ] });
   gas.refreshInboxLists();
   const rows = tab('Video Inbox');
-  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS]);
+  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready to trim']);
   assert.deepEqual(rows[2].slice(0, 1).concat(rows[2].slice(6)),
-    ['v9', '25', 1920, 1080, 'ProRes 422 HQ', '', 'Interlaced TFF', 10, 'No', '8 × mono (8 ch)', 'Probed 2026-11-21 17:02'],
+    ['v9', '25', 1920, 1080, 'ProRes 422 HQ', '', 'Interlaced TFF', 10, 'No', '8 × mono (8 ch)', 'Probed 2026-11-21 17:02', ''],
     'z.mov moved down a row with its results, each under its header; no Mbit until probed again');
   assert.match(rows[1][O], /^Queued /);
   assert.equal(rows[1][9], '', 'a.mov has no results yet');
@@ -1447,7 +1448,7 @@ test('a watcher run while a move is in progress is skipped, and the next one cat
 test('runPostDeployTests: the proxy checks name the job, the bucket and what its account can read', () => {
   const gas = liveProject();
   gas.runPostDeployTests();
-  assert.ok(gas.fakes.logs.some((l) => /^PASS +Video proxy: Cloud Run job +video-proxy in sesport\/europe-north1 writes to gs:\/\/proxies-bucket; you may start it; video-proxy@sesport\.iam\.gserviceaccount\.com can edit "Video" and "Video"; never run$/.test(l)),
+  assert.ok(gas.fakes.logs.some((l) => /^PASS +Video proxy: Cloud Run job +video-proxy in sesport\/europe-north1 writes to gs:\/\/proxies-bucket; you may start it; video-proxy@sesport\.iam\.gserviceaccount\.com can edit this spreadsheet, "Video" and "Video"; never run$/.test(l)),
     gas.fakes.logs.join('\n'));
   assert.ok(gas.fakes.logs.some((l) => /^PASS +Video proxy: signing key +links to gs:\/\/proxies-bucket are signed and accepted$/.test(l)));
 });
@@ -1466,6 +1467,10 @@ test('runPostDeployTests: the proxy checks fail on a wrong key, another bucket, 
   const elsewhere = liveProject({ properties: { PROXY_BUCKET: 'other-bucket' } });
   assert.throws(() => elsewhere.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);
   assert.ok(elsewhere.fakes.logs.some((l) => l.includes('writes to bucket proxies-bucket, not PROXY_BUCKET other-bucket')));
+
+  const noSheet = liveProject({ sharing: Object.assign({}, SHARED, { 'spreadsheet-id': [...sharedWith('writer'), ...sharedWith('writer', PROBE_SA)] }) });
+  assert.throws(() => noSheet.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);
+  assert.ok(noSheet.fakes.logs.some((l) => l.includes(`this spreadsheet is not shared with ${PROXY_SA} as Editor (it writes Ready to trim)`)));
 
   const viewer = liveProject({ sharing: Object.assign({}, SHARED, { INBOXVIDEO: [...sharedWith('writer', PROBE_SA), ...sharedWith('reader', PROXY_SA)] }) });
   assert.throws(() => viewer.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);

@@ -137,7 +137,7 @@
     let markOut = 0;    // the last frame kept
     let stopAt = null;  // the frame playing stops on: the out point, when playing started before it
     let rules = null;   // what the profiles say about the length (lengthRules_ in player.js)
-    let fileInfo = null; // { md5, canUndo, trimmedAt, trimmedBy, trimmable, recipient } (videoProxy)
+    let fileInfo = null; // { md5, canUndo, trimmedAt, trimmedBy, trimmable } (videoProxy)
     let pendingNotice = ''; // shown once the clip is back after a trim
     let reloadedAt = 0;
 
@@ -431,12 +431,9 @@
       confirmBox({
         title: 'Spara trimningen?',
         text: 'Klippet ersätts av delen ' + tc(markIn) + '–' + tc(markOut) + ', ' + tc(length) + ' lång (i dag ' + tc(frames) +
-          '). Originalet finns kvar som en äldre version i Drive i 30 dagar och kan återställas med Ångra trim.',
-        warnings: [
-          fileInfo.recipient ? 'Klippet har skickats eller köats till en mottagare (' + fileInfo.recipient +
-            '). Det trimmade klippet skickas inte om av sig självt.' : '',
-          v.cls === 'bad' ? 'Den nya längden godkänns inte: ' + v.text : '',
-        ],
+          '). Originalet finns kvar som en äldre version i Drive och kan återställas med Ångra trim i 30 dagar, ' +
+          'eller tills klippet flyttas från inkorgen.',
+        warnings: [v.cls === 'bad' ? 'Den nya längden godkänns inte: ' + v.text : ''],
         yes: 'Spara trim',
         onYes: () => {
           busy('Startar trimningen…', 'Jobbet startar… det kan ta upp till en minut.');
@@ -453,8 +450,7 @@
         title: 'Ångra trimningen?',
         text: 'Klippet återställs som det var före trimningen' + when + who + '. Den trimmade versionen finns sedan kvar som en ' +
           'äldre version i Drive i 30 dagar.',
-        warnings: [fileInfo.recipient ? 'Klippet har skickats eller köats till en mottagare (' + fileInfo.recipient +
-          '). Originalet skickas inte om av sig självt.' : ''],
+        warnings: [],
         yes: 'Ångra trim',
         onYes: () => {
           busy('Startar…', 'Jobbet startar… det kan ta upp till en minut.');
@@ -481,7 +477,7 @@
         }
         if (r.state === 'done') {
           pendingNotice = undoing ? 'Trimningen är ångrad: klippet är som före trimningen.'
-            : 'Klippet är trimmat till ' + hms(r.seconds) + '. Originalet kan återställas med Ångra trim i 30 dagar.';
+            : 'Klippet är trimmat till ' + hms(r.seconds) + '. Originalet kan återställas med Ångra trim tills klippet flyttas från inkorgen (högst 30 dagar).';
           frames = 0; // a new clip: the in and out points start over
           current = 0;
           busy('Hämtar det ' + (undoing ? 'återställda' : 'trimmade') + ' klippet…');

@@ -1,5 +1,12 @@
-// Video → Visa vald video: plays the video on the selected row of Video Assets or Video Inbox in a
-// dialog (playerDialog.html), frame by frame, with its timecode. In and out points can be set, and
+// Inkorg → Visa och trimma vald video: plays the video on the selected row of Video Inbox in a
+// dialog (playerDialog.html), frame by frame, with its timecode. Only in the inbox: clips are
+// trimmed before they go to production (in production, Drive's own player is enough).
+//
+// Every new video in Video Inbox gets its proxy when it is first probed (startInboxProxies_), so it
+// is ready when opened. When a video leaves the inbox (actions.js), its proxies are deleted and,
+// when it is moved to production, its older versions in Drive too (leaveInbox_): production gets
+// one version, and a trim can no longer be undone.
+// In and out points can be set, and
 // the dialog shows the new length and which profiles it meets (lengthRules_). Phases 1 and 2 of
 // view-and-trim (docs/video-trim-plan.md): nothing is changed yet.
 //
@@ -17,9 +24,18 @@
 // PROXY_JOB (optional, default video-proxy). The job is in the DMC job's project and region
 // (DMC_GCP_PROJECT, DMC_REGION). See docs/video-proxy.md.
 
-// The tabs a clip can be picked from; column A is its Drive file ID and B its name in both.
-const PLAYER_SHEETS = ['Video Assets', 'Video Inbox'];
-const PICK_A_CLIP = 'Välj ett klipp från någon av videoflikarna.';
+// The tab a clip can be picked from; column A is its Drive file ID and B its name.
+const PLAYER_SHEETS = ['Video Inbox'];
+const PICK_A_CLIP = 'Välj ett klipp i fliken Video Inbox.';
+// Video Inbox's column saying whether a clip's proxy is ready (column Q, after the probe's). The
+// Asset Manager writes READY_WAITING when it starts the job; the job writes "Working on it...",
+// READY_YES or "Error: …" (services/video-proxy/src/main.js).
+const READY_HEADER = 'Ready to trim';
+const READY_WAITING = 'Waiting to start job...';
+const READY_YES = 'Yes';
+// The file properties a trim stores (services/video-proxy/src/main.js, TRIM_KEYS).
+const TRIM_PROPERTY_KEYS = ['sesport.trimmedFrom', 'sesport.trimmedFromMd5', 'sesport.trimmedFromDuration', 'sesport.trimmedAt',
+  'sesport.trimmedBy', 'sesport.trim'];
 // How long a status may go without news before the job is taken to have died (it writes every 10 s).
 const PROXY_STALE_MS = 3 * 60 * 1000;
 // After starting the job, how long to wait for its first status before starting it again.
@@ -51,7 +67,7 @@ function proxyConfig_() {
   };
 }
 
-/** Menu: Video → Visa vald video. */
+/** Menu: Inkorg → Visa och trimma vald video. */
 function showSelectedVideo() {
   const ui = SpreadsheetApp.getUi();
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
@@ -92,7 +108,7 @@ function selectedVideo_(sheet, range) {
  *   { state: 'done', url, info, rules, file }  play url (signed for an hour); info as the job wrote
  *                                       it; rules: what the profiles say about its length
  *                                       (lengthRules_); file: { md5, canUndo, trimmedAt, trimmedBy,
- *                                       recipient (its Recipient status in Video Assets) }
+ *                                       trimmable }
  *   { state: 'working', percent }      being made
  *   { state: 'starting' }              the job was started and has not reported yet
  *   { state: 'error', message }        it failed; call again with retry true to try again
@@ -114,8 +130,7 @@ function videoProxy(fileId, retry) {
              rules: lengthRulesOrError_(props),
              file: { md5: file.md5Checksum || '', canUndo: Boolean(props['sesport.trimmedFrom']),
                      trimmedAt: props['sesport.trimmedAt'] || '', trimmedBy: props['sesport.trimmedBy'] || '',
-                     trimmable: TRIM_EXTENSIONS.test(file.name || '') && Boolean(file.md5Checksum),
-                     recipient: recipientStatusOf_(fileId) } };
+                     trimmable: TRIM_EXTENSIONS.test(file.name || '') && Boolean(file.md5Checksum) } };
   }
   if (status && status.state === 'working' && now - Date.parse(status.updated) < PROXY_STALE_MS) {
     return { state: 'working', percent: Number(status.percent) || 0 };
@@ -194,6 +209,7 @@ function startProxy_(cfg, file, object, retry) {
   } finally {
     lock.releaseLock();
   }
+  setReady_(file.id, READY_WAITING);
   console.log(`Started ${cfg.job.name} for "${file.name}" (${file.id}) -> ${object}`);
   return { state: 'starting' };
 }
@@ -217,8 +233,7 @@ function startJob_(cfg, env) {
 // Spara trim starts the job in trim mode: it cuts the clip to the in and out points and uploads it
 // as a new version of the same Drive file. Drive keeps the version before for 30 days, so Ångra
 // trim (undo mode) can put it back. The job writes its progress to trims/<file ID>.json, with the
-// run's ID; trimStatus reads it. Once done, the clip is probed again and its Duration in Video
-// Assets updated.
+// run's ID; trimStatus reads it. Once done, the clip is probed again into its Video Inbox row.
 
 /** Where a file's trim status goes in the bucket, without extension. */
 function trimObject_(fileId) {
@@ -288,7 +303,7 @@ function startTrimJob_(cfg, file, env) {
  * Called by the dialog while a trim (or undo) runs. run: the one it started ('' for any, when the
  * dialog was opened during a trim). Returns { state: 'starting' }, { state: 'working', action,
  * step, percent }, { state: 'done', action, md5, seconds } or { state: 'error', action, message }.
- * When it is done, the clip is probed again and its Duration in Video Assets updated (once).
+ * When it is done, the clip is probed again (once).
  */
 function trimStatus(fileId, run) {
   const cfg = proxyConfig_();
@@ -306,21 +321,13 @@ function trimStatus(fileId, run) {
            md5: status.md5 || '', seconds: status.seconds, message: status.message || '' };
 }
 
-/** Once per finished trim: probes the clip again and updates its Duration in Video Assets. */
+/** Once per finished trim: probes the clip again (into its Video Inbox row, which is validated again). */
 function afterTrim_(fileId, status) {
   const cache = CacheService.getScriptCache();
   const key = 'trim-done:' + fileId + ':' + (status.run || status.md5);
   if (cache.get(key)) return;
   cache.put(key, '1', 21600);
   try {
-    const props = Drive.Files.get(fileId, { supportsAllDrives: true, fields: 'properties' }).properties || {};
-    const seconds = props[PROBE_PROPERTY_KEYS.Duration];
-    const assets = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIDEO_SHEET_NAME);
-    const row = assets ? rowOfFile_(assets, fileId) : 0;
-    if (row && seconds !== undefined) {
-      const col = VIDEO_DRIVE_HEADERS.indexOf('Duration') + 1;
-      assets.getRange(row, col).setValue(durationDays_(seconds)).setNumberFormat(durationFormat_());
-    }
     const inbox = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Video Inbox');
     const inboxRow = inbox ? rowOfFile_(inbox, fileId) : 0;
     if (inboxRow) {
@@ -345,18 +352,121 @@ function rowOfFile_(sheet, fileId) {
   return 0;
 }
 
-/** The clip's Recipient status in Video Assets ('' for none), e.g. "Playout: Skickad …". */
-function recipientStatusOf_(fileId) {
+// --- Proxies made in advance, and leaving the inbox ---------------------------------------------------
+
+/**
+ * For each video in Video Inbox (files: its rows, in order) whose Ready to trim (ready, same order)
+ * is empty: "Yes" when its proxy is there, else starts the proxy job ("Waiting to start job..."),
+ * so it is ready when someone opens it. Returns how many were started; nothing when the player is
+ * not set up. A video that fails is logged and left empty, so the next rebuild tries again.
+ */
+function startInboxProxies_(sheet, files, ready) {
+  if (!optionalProperty_('PROXY_BUCKET', '') || !optionalProperty_('PROXY_KEY_ID', '') || !optionalProperty_('PROXY_KEY_SECRET', '')) return 0;
+  const col = readyColumn_(sheet);
+  if (!col) return 0;
+  const cfg = proxyConfig_();
+  let started = 0;
+  files.forEach(function (f, i) {
+    if (String(ready[i] || '').trim() || !isVideoFile_(f.mimeType)) return;
+    try {
+      const file = Drive.Files.get(f.id, { supportsAllDrives: true, fields: 'id,name,mimeType,md5Checksum,size,modifiedTime' });
+      const object = proxyObject_(file);
+      const status = readProxyStatus_(cfg, object);
+      if (status && status.state === 'done') {
+        sheet.getRange(i + 2, col).setValue(READY_YES);
+        return;
+      }
+      if (status && status.state === 'working' && Date.now() - Date.parse(status.updated) < PROXY_STALE_MS) return;
+      startProxy_(cfg, file, object, false); // writes READY_WAITING
+      started++;
+    } catch (e) {
+      console.log(`No proxy started for ${f.id}: ${e.message}`);
+    }
+  });
+  return started;
+}
+
+/** Video Inbox's Ready to trim column (from 1), or 0 when the tab has none. */
+function readyColumn_(sheet) {
+  if (!sheet || sheet.getLastColumn() < 1) return 0;
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0]
+    .map(function (h) { return String(h).trim().toLowerCase(); });
+  return headers.indexOf(READY_HEADER.toLowerCase()) + 1;
+}
+
+/** Writes text in fileId's Ready to trim cell in Video Inbox, if it has a row there. */
+function setReady_(fileId, text) {
   try {
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIDEO_SHEET_NAME);
-    const row = sheet ? rowOfFile_(sheet, fileId) : 0;
-    if (!row) return '';
-    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
-    const col = headers.indexOf(RECIPIENT_STATUS_HEADER) + 1;
-    return col ? String(sheet.getRange(row, col).getDisplayValue()).trim() : '';
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Video Inbox');
+    const col = readyColumn_(sheet);
+    const row = col ? rowOfFile_(sheet, fileId) : 0;
+    if (row) sheet.getRange(row, col).setValue(text);
   } catch (e) {
-    return '';
+    console.log(`${READY_HEADER} not written for ${fileId}: ${e.message}`);
   }
+}
+
+/**
+ * A video leaves Video Inbox (actions.js): its proxies and trim status are deleted from the bucket,
+ * and when it goes to production (clearVersions), its older versions in Drive and the trim's
+ * properties too, so production gets one version. Each part is logged when it fails, and never
+ * stops the move. Returns { versions, objects } removed.
+ */
+function leaveInbox_(fileId, clearVersions) {
+  const result = { versions: 0, objects: 0 };
+  if (clearVersions) {
+    try {
+      result.versions = removeOlderVersions_(fileId);
+      const cleared = {};
+      TRIM_PROPERTY_KEYS.forEach(function (k) { cleared[k] = null; });
+      setDriveProperties_(fileId, cleared);
+    } catch (e) {
+      console.log(`The older versions of ${fileId} were not removed: ${e.message}`);
+    }
+  }
+  try {
+    result.objects = deleteProxies_(fileId);
+  } catch (e) {
+    console.log(`The proxies of ${fileId} were not deleted (the bucket deletes them within 30 days): ${e.message}`);
+  }
+  return result;
+}
+
+/** Deletes every version of a Drive file but the newest; returns how many. */
+function removeOlderVersions_(fileId) {
+  const revisions = [];
+  let pageToken;
+  do {
+    const res = Drive.Revisions.list(fileId, { fields: 'nextPageToken,revisions(id)', pageSize: 200, pageToken: pageToken });
+    (res.revisions || []).forEach(function (r) { revisions.push(r.id); });
+    pageToken = res.nextPageToken;
+  } while (pageToken);
+  const older = revisions.slice(0, -1); // listed oldest first; the last is the current one
+  older.forEach(function (id) { Drive.Revisions.remove(fileId, id); });
+  if (older.length) console.log(`Removed ${older.length} older version(s) of ${fileId}`);
+  return older.length;
+}
+
+/**
+ * Deletes a file's proxies (all versions) and trim status from the bucket, as the user running
+ * this: the Action column's edit trigger runs as its owner, who needs to be allowed to delete
+ * objects in the bucket (the project's owner is). Returns how many objects were deleted.
+ */
+function deleteProxies_(fileId) {
+  const bucket = optionalProperty_('PROXY_BUCKET', '');
+  if (!bucket) return 0;
+  const base = 'https://storage.googleapis.com/storage/v1/b/' + encodeURIComponent(bucket) + '/o';
+  const names = [];
+  ['proxies/' + fileId + '-', trimObject_(fileId) + '.'].forEach(function (prefix) {
+    const res = googleApiRequest_(base + '?fields=items(name)&prefix=' + encodeURIComponent(prefix), { method: 'get' },
+      'Listing the proxies of ' + fileId);
+    (res.items || []).forEach(function (o) { names.push(o.name); });
+  });
+  names.forEach(function (name) {
+    googleApiRequest_(base + '/' + encodeURIComponent(name), { method: 'delete' }, 'Deleting ' + name);
+  });
+  if (names.length) console.log(`Deleted ${names.length} proxy file(s) of ${fileId}`);
+  return names.length;
 }
 
 /** Where a file's proxy goes in the bucket, without extension: by its ID and content. */

@@ -12,7 +12,7 @@ if [ ! -f "$dir/job.env" ]; then
 fi
 # shellcheck disable=SC1091
 source "$dir/job.env"
-for v in GCP_PROJECT REGION JOB SERVICE_ACCOUNT BUCKET; do
+for v in GCP_PROJECT REGION JOB SERVICE_ACCOUNT BUCKET SPREADSHEET_ID; do
   if [ -z "${!v:-}" ]; then echo "$v is empty in job.env" >&2; exit 1; fi
 done
 
@@ -31,7 +31,7 @@ gcloud run jobs deploy "$JOB" \
   --region "$REGION" \
   --source "$dir" \
   --service-account "$SERVICE_ACCOUNT@$GCP_PROJECT.iam.gserviceaccount.com" \
-  --set-env-vars "BUCKET=$BUCKET" \
+  --set-env-vars "BUCKET=$BUCKET,SPREADSHEET_ID=$SPREADSHEET_ID" \
   --tasks 1 \
   --max-retries 0 \
   --task-timeout 3h \

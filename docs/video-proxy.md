@@ -1,9 +1,28 @@
-# Viewing and trimming videos in the Asset Manager (Video → Visa vald video)
+# Viewing and trimming videos in the inbox (Inkorg → Visa och trimma vald video)
 
-Select a row in **Video Assets** or **Video Inbox** and choose **Video → Visa vald video**. A
-window plays the clip frame by frame, with its timecode, frame number and length. Set in and out
-points to see the new length, and **Spara trim** to cut the clip. **Ångra trim** puts it back as it
-was, for 30 days. These are phases 1–3 of view-and-trim (docs/video-trim-plan.md).
+Select a row in **Video Inbox** and choose **Inkorg → Visa och trimma vald video**. A window plays
+the clip frame by frame, with its timecode, frame number and length. Set in and out points to see
+the new length, and **Spara trim** to cut the clip. **Ångra trim** puts it back as it was, while the
+clip is in the inbox. These are phases 1–3 of view-and-trim (docs/video-trim-plan.md).
+
+**Only in the inbox.** Clips are trimmed before they go to production. Video Assets has no player:
+Drive's own player is enough there.
+- **Every video in Video Inbox gets its proxy in advance**, so it is ready when opened. Making the
+  proxy of a one-hour ProRes clip can take as long as the clip itself (Drive gives the job about
+  60 MB/s).
+- **Ready to trim** (column Q) says how far it has come, as Probe status does for the probe:
+  - "Waiting to start job..." when the Asset Manager has started the job;
+  - "Working on it..." once the job is at it, and also while the clip is being trimmed;
+  - "Yes" when the proxy is there;
+  - "Error: …" when it failed.
+
+  Like Probe status, the column stays with its video when the tab is rebuilt. Every video whose
+  cell is empty gets its proxy when the tab is rebuilt (the watcher, or Inkorg → Uppdatera
+  inkorgarna), so **clearing the cell tries again**.
+- **When a video leaves the inbox** (the Action column), its proxies are deleted from the bucket.
+  When it goes to production, its **older versions in Drive are deleted** too, together with the
+  trim's properties. So production gets one version, and a trim can no longer be undone. A video
+  deleted from the inbox keeps its versions in the trash.
 
 ## Setting in and out points
 
@@ -29,10 +48,8 @@ The second row of buttons marks the part of the clip to keep.
 
 ## Saving the trim
 
-**Spara trim…** asks first. It shows the part kept and its length, and warns:
-- when the clip has been sent or queued to a recipient (its Recipient status in Video Assets); the
-  trimmed clip is not sent again by itself;
-- when the new length passes no profile.
+**Spara trim…** asks first. It shows the part kept and its length, and warns when the new length
+passes no profile.
 
 Then the window shows how far the job has come ("Trimmar klippet… 40 %", "Sparar det trimmade
 klippet i Drive…", "Gör en förhandsvisning…"), and finally the trimmed clip, with a line saying it is
@@ -41,14 +58,13 @@ trimmed.
 **What happens to the file**
 - The trimmed clip is uploaded as a **new version of the same Drive file**. Its ID, name, folder,
   links and row stay the same.
-- **The original stays as the older version for 30 days** (Drive's Manage versions), then Drive
-  deletes it.
+- **The original stays as the older version** (Drive's Manage versions) until the clip is moved
+  to production, or at most 30 days, when Drive deletes it.
 - The file remembers its trim, as Drive properties:
   - `sesport.trimmedFrom`: the older version's revision;
   - `sesport.trimmedAt`, `sesport.trimmedBy` and `sesport.trim` (the frames kept).
-- Afterwards the clip is probed again, so its stored results match the new clip, and its
-  **Duration** in Video Assets is updated at once. A clip in Video Inbox is probed into its row, and
-  validated again.
+- Afterwards the clip is probed again into its Video Inbox row, so its results match the new clip,
+  and validated again.
 
 **How it is cut**
 - **ProRes and other formats where every frame stands alone** (DNxHD/HR, …) are cut without
@@ -73,8 +89,9 @@ trimmed.
 ## Undoing a trim
 
 **Ångra trim…** appears on a trimmed clip. It asks first, then puts the version before the last
-trim back as the newest version. The trimmed one stays as an older version for 30 days. After 30
-days, Drive has deleted the original, and the window says so. Undo goes back one trim: after two
+trim back as the newest version. The trimmed one stays as an older version. Once Drive has deleted
+the original (after 30 days), the window says so; once the clip has left the inbox, there is
+nothing to undo. Undo goes back one trim: after two
 trims, it brings back the clip as it was after the first.
 
 ## How it works
@@ -104,7 +121,9 @@ Each proxy has a keyframe every second, at most 720 lines, about 2.5 Mbit/s and 
 is about 1 GB per hour of video. The audio comes from the first track with two or more channels,
 otherwise the first two mono tracks become left and right.
 
-The bucket deletes proxies after **30 days**, and the next view makes them again.
+The bucket deletes proxies after **30 days**, and the next view makes them again. A video's proxies
+are also deleted when it leaves the inbox. That is done as the owner of the Action column's edit
+trigger, who must be allowed to delete objects in the bucket; the project's owner is.
 
 ### Who may do what
 
@@ -142,7 +161,8 @@ All in the Cloud project of the DMC and probe jobs (DMC_GCP_PROJECT), in the com
 
    In Drive, share **the Video folder** (VIDEO_FOLDER_ID) and **Inbox/Video** with
    `video-proxy@PROJECT.iam.gserviceaccount.com` as **Editor** (Contributor in a shared drive),
-   so that trims can upload new versions.
+   so that trims can upload new versions. Share **the Asset Manager spreadsheet** with it as
+   **Editor** too: the job writes Ready to trim.
 
 3. **The account the links are signed with, and its key.** Let it read the bucket, and nothing else:
 
@@ -166,7 +186,7 @@ All in the Cloud project of the DMC and probe jobs (DMC_GCP_PROJECT), in the com
 
    ```sh
    cp services/video-proxy/job.env.example services/video-proxy/job.env
-   # fill in GCP_PROJECT and BUCKET (job.env is not in git)
+   # fill in GCP_PROJECT, BUCKET and SPREADSHEET_ID (job.env is not in git)
    scripts/deploy-video-proxy.sh
    ```
 
@@ -197,7 +217,7 @@ gcloud storage hmac delete OLD_ACCESS_ID --project PROJECT
 
 | What you see | Why, and what to do |
 |---|---|
-| "Välj ett klipp från någon av videoflikarna." | The menu item was chosen outside Video Assets and Video Inbox, or not on a clip's row. |
+| "Välj ett klipp i fliken Video Inbox." | The menu item was chosen outside Video Inbox, or not on a clip's row. |
 | "Du får inte starta jobbet som gör förhandsvisningar …" | The person lacks the role in step 5. |
 | "Nyckeln till förhandsvisningarna … stämmer inte" | PROXY_KEY_ID or PROXY_KEY_SECRET is wrong, or the key was deactivated: step 3. |
 | "Nyckeln får inte läsa bucketen …" | `video-proxy-reader` lacks roles/storage.objectViewer on the bucket. |

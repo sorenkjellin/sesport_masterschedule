@@ -14,7 +14,7 @@
 //   IMAGES_FOLDER_ID   ID of the Drive "Images" folder, whose subfolders images are moved to
 //   DMC_GCP_PROJECT, DMC_REGION, DMC_JOB                   see dmcTransfer.js
 //   PROBE_JOB                                              see mediaProbe.js
-//   PROXY_BUCKET, PROXY_KEY_ID, PROXY_KEY_SECRET, PROXY_JOB  see player.js (Video → Visa vald video)
+//   PROXY_BUCKET, PROXY_KEY_ID, PROXY_KEY_SECRET, PROXY_JOB  see player.js (Inkorg → Visa och trimma vald video)
 //   WATCH_FOLDER_ID, WATCH_RECIPIENTS, WATCH_SUBJECT_PREFIX, WATCH_RUN_AS   see assetWatcher.js
 
 const TIME_ZONE = 'Europe/Stockholm';
@@ -23,13 +23,13 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('Video')
     .addItem('Lista videor i Google Drive', 'listDriveVideos')
     .addItem('Analysera videor utan metadata', 'probeAssetsWithoutMetadata')
-    .addSeparator()
-    .addItem('Visa vald video', 'showSelectedVideo')
     .addToUi();
 
   SpreadsheetApp.getUi().createMenu('Inkorg')
     .addItem('Uppdatera inkorgarna', 'refreshInboxLists')
     .addItem('Validera videor', 'validateVideoInbox')
+    .addSeparator()
+    .addItem('Visa och trimma vald video', 'showSelectedVideo')
     .addToUi();
 }
 

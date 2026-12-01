@@ -121,8 +121,9 @@ test('the job: "working", then the proxy, then "done" with what the player needs
   const api = fakeApi();
   const info = { fps: '25/1', frames: 250, start: 0, width: 1280, height: 720, seconds: 10, source: {} };
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxy-'));
+  const readies = [];
   await run({ fileId: 'F', bucket: 'b', object: 'proxies/F-abc' }, {
-    api, now: fixedNow, tmpDir,
+    api, now: fixedNow, tmpDir, ready: async (id, text) => readies.push(`${id} ${text}`),
     relay: async () => ({ url: 'http://relay', close: async () => {} }),
     make: async ({ input, output }) => { assert.equal(input, 'http://relay'); fs.writeFileSync(output, 'mp4'); return info; },
   });
@@ -131,16 +132,19 @@ test('the job: "working", then the proxy, then "done" with what the player needs
   assert.equal(api.writes[1].type, 'video/mp4');
   assert.deepEqual(api.writes[2].value, Object.assign({ state: 'done' }, info, { updated: '2026-11-30T10:00:00.000Z' }));
   assert.deepEqual(fs.readdirSync(tmpDir), [], 'the local file is removed');
+  assert.deepEqual(readies, ['F Working on it...', 'F Yes'], 'Ready to trim in Video Inbox');
 });
 
 test('the job: a failure is written as the status, and the job fails', async () => {
   const api = fakeApi();
   let closed = false;
+  const readies = [];
   await assert.rejects(run({ fileId: 'F', bucket: 'b', object: 'o' }, {
-    api, now: fixedNow,
+    api, now: fixedNow, ready: async (id, text) => readies.push(text),
     relay: async () => ({ url: 'u', close: async () => { closed = true; } }),
     make: async () => { throw new Error('ffmpeg failed (1): Invalid data found'); },
   }), /Invalid data/);
+  assert.deepEqual(readies, ['Working on it...', 'Error: ffmpeg failed (1): Invalid data found']);
   assert.deepEqual(api.writes.map((w) => w.value.state), ['working', 'error']);
   assert.equal(api.writes[1].value.message, 'ffmpeg failed (1): Invalid data found');
   assert.ok(closed, 'the relay is closed');
@@ -239,4 +243,27 @@ test('the relay passes Drive\'s errors on, so ffmpeg fails with them', { skip: !
     await drive.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Ready to trim is written to the clip\'s row by header; a clip not in the tab, or a failing write, does not stop the job', async () => {
+  const { readyWriter } = require('../src/main');
+  const calls = [];
+  const fetchFn = async (url, init = {}) => {
+    calls.push({ url, body: init.body });
+    if (url.includes(':batchGet')) {
+      return { ok: true, json: async () => ({ valueRanges: [{ values: [['Drive file ID', 'Name', 'Probe status', 'Ready to trim']] },
+        { values: [['Drive file ID'], ['a'], ['F']] }] }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+  const ready = readyWriter(googleApi({ token: async () => 't', fetch: fetchFn }), { spreadsheetId: 'S', sheetName: 'Video Inbox' });
+  await ready('F', 'Yes');
+  assert.deepEqual(JSON.parse(calls[1].body).data, [{ range: "'Video Inbox'!D3", values: [['Yes']] }]);
+  calls.length = 0;
+  await ready('gone', 'Yes');
+  assert.equal(calls.length, 1, 'only looked up');
+  const broken = readyWriter(googleApi({ token: async () => 't', fetch: async () => ({ ok: false, status: 403, text: async () => 'no' }) }),
+    { spreadsheetId: 'S', sheetName: 'Video Inbox' });
+  await broken('F', 'Yes'); // no throw
+  await readyWriter(null, null)('F', 'Yes'); // no sheet: nothing
 });
