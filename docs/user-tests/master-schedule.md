@@ -68,7 +68,7 @@ On a row without a körschema:
 ## Data → Uppdatera data i coming-up-loopen: the Gfx tab
 
 - [ ] **Publish.** *Expect:* the message says "… shows published to coming up loop and to graphics",
-      and Cachearoo's `sesport/commingup-gfx` holds an array with one object per Gfx row, its keys the
+      and Cachearoo's `sesport/comingup-gfx` holds an array with one object per Gfx row, its keys the
       Gfx headers.
 - [ ] **Value types.** *Expect:* numbers as numbers (`3`, not `"3"`), checkboxes as `true`/`false`,
       dates as text exactly as shown in the sheet.

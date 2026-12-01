@@ -104,7 +104,7 @@ test('readGfx throws without a Gfx tab', () => {
   assert.throws(() => app().readGfx(), /no sheet named "Gfx"/);
 });
 
-test('publishComingUp also writes the Gfx tab to commingup-gfx', () => {
+test('publishComingUp also writes the Gfx tab to comingup-gfx', () => {
   const gas = app({
     gfx: [['Titel'], ['Handboll']],
     properties: { ELMO_CACHEAROO_URL: 'https://c.example', ELMO_KEY: 'k', ELMO_PROJECT: 'p' },
@@ -113,7 +113,7 @@ test('publishComingUp also writes the Gfx tab to commingup-gfx', () => {
   gas.publishComingUp();
   const writes = gas.fakes.urlFetch.requests.filter((r) => r.options.method === 'put');
   assert.deepEqual(writes.map((r) => r.url),
-    ['https://c.example/_data/sesport/comingup', 'https://c.example/_data/sesport/commingup-gfx']);
+    ['https://c.example/_data/sesport/comingup', 'https://c.example/_data/sesport/comingup-gfx']);
   assert.deepEqual(JSON.parse(writes[1].options.payload), [{ Titel: 'Handboll' }]);
 });
 
