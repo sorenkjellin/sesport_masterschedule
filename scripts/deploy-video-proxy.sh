@@ -39,4 +39,4 @@ gcloud run jobs deploy "$JOB" \
   --memory 32Gi
 
 echo
-echo "Deployed. Video → Visa vald video in the Asset Manager starts it."
+echo "Deployed. Video Inbox (Ready to trim) and Inkorg → Visa och trimma vald video start it."
