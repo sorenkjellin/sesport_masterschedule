@@ -4,7 +4,7 @@
 const BUCKET = 'sesport';
 const KEY = 'comingup';
 // the Gfx tab is published as it is, one object per row, under this key
-const GFX_KEY = 'comingUp_gfx';
+const GFX_KEY = 'commingup-gfx';
 const GFX_SHEET = 'Gfx';
 
 // at most this many upcoming shows are published, soonest first
