@@ -82,7 +82,7 @@ function inboxMailNote_(results) {
  * (whole seconds, shown as h:mm:ss), so durations can be summed.
  */
 function listInboxFolder_(folder, list) {
-  // Video Inbox: the probe's columns (F-P), then Ready to trim (Q, player.js).
+  // Video Inbox: the probe's columns (F-P), then Ready for edit (Q, player.js).
   const kept = list.probe ? PROBE_HEADERS.concat([READY_HEADER]) : [];
   const headers = INBOX_HEADERS.concat(list.probe ? kept : list.duration ? ['Duration'] : []);
   // The probe columns belong to their video, so they move with it (by Drive file ID). They are
@@ -134,7 +134,7 @@ function listInboxFolder_(folder, list) {
     { text: [statusAt, readyAt], formats: formats });
   const statuses = keptRows.map(function (r) { return r[statusAt]; });
   const probe = startProbes_(sheet, found, statuses);
-  // Every video whose Ready to trim is empty gets its proxy for the player (player.js), as every
+  // Every video whose Ready for edit is empty gets its proxy for the player (player.js), as every
   // video whose Probe status is empty is probed: new ones at once, and clearing the cell tries again.
   probe.proxies = startInboxProxies_(sheet, found, keptRows.map(function (r) { return r[readyAt]; }));
   // The rows have moved, and their marks with them: validate again (validation.js). A failure here

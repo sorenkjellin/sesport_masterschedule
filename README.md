@@ -27,7 +27,7 @@ services/
   media-probe/           Cloud Run job probing the videos in Inbox/Video with ffprobe
                          (started from the Asset Manager; see docs/media-probe.md)
   video-proxy/           Cloud Run job making small H.264 proxies that the Asset Manager's player
-                         plays, and trimming inbox clips (Inkorg → Visa och trimma vald video;
+                         plays, and trimming inbox clips (Inkorg → Visa och ändra valt klipp;
                          see docs/video-proxy.md)
 docs/                    setup guides: dmc-transfer, media-probe, video-validation, inbox-actions,
                          text-check, video-proxy; video-trim-plan (view and trim, in phases),

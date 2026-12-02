@@ -38,7 +38,8 @@
     button.save { background: var(--accent); border-color: var(--accent); }
     .notice { margin-top: 6px; padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--ok); background: var(--ok-bg); }
     .notice[hidden] { display: none; }
-    /* The confirmation before saving or undoing a trim. */
+    .notice button { margin-left: 10px; padding: 2px 10px; }
+    /* The confirmation before making a new clip. */
     .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .6); display: flex; align-items: center;
                justify-content: center; z-index: 2; }
     .overlay[hidden] { display: none; }
@@ -50,7 +51,7 @@
     .overlay .warn:empty { display: none; }
     .overlay .row { justify-content: flex-end; margin-top: 14px; }
     button:disabled { opacity: .45; cursor: default; }
-    /* Konvertera…: the profiles, each a button with what would change, or why it cannot. */
+    /* Transkodera och Spara…: the profiles, each a button with what would change, or why it cannot. */
     .overlay .box.wide { max-width: 760px; width: 92%; max-height: 86vh; display: flex; flex-direction: column; }
     .options { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
     .option { text-align: left; width: 100%; padding: 8px 12px; background: #141c33; }
@@ -110,9 +111,8 @@
       <span class="marks" id="marks"></span>
       <span class="newlength" id="newlength"></span>
       <span class="actions">
-        <button id="undo" hidden title="Återställ klippet som det var före den senaste ändringen">Ångra trim…</button>
-        <button id="convert" title="Gör om klippet så att en profil godkänner det (kodek, behållare, storlek, ljud)">Konvertera…</button>
-        <button class="save" id="save" disabled title="Klipp originalet vid in- och ut-punkten">Spara trim…</button>
+        <button class="save" id="save" disabled title="Spara delen mellan in- och ut-punkten som ett nytt klipp">Spara…</button>
+        <button id="convert" title="Spara klippet (eller delen) som ett nytt klipp som en profil godkänner: kodek, behållare, storlek, ljud">Transkodera och Spara…</button>
       </span>
     </div>
     <div class="verdict" id="verdict"></div>
@@ -125,7 +125,7 @@
 
   <div class="overlay" id="choose" hidden>
     <div class="box wide">
-      <h3>Konvertera till en profil</h3>
+      <h3>Transkodera och spara: välj profil</h3>
       <p id="chooseText"></p>
       <div class="options" id="options"></div>
       <div class="row">
@@ -159,8 +159,9 @@
     let markOut = 0;    // the last frame kept
     let stopAt = null;  // the frame playing stops on: the out point, when playing started before it
     let rules = null;   // what the profiles say about the length (lengthRules_ in player.js)
-    let fileInfo = null; // { md5, canUndo, trimmedAt, trimmedBy, converted, name, trimmable } (videoProxy)
-    let pendingNotice = ''; // shown once the clip is back after a trim
+    let fileInfo = null; // { md5, name, size, trimmable } (videoProxy)
+    let sourceInfo = null; // { codec, width, height } of the clip, as the proxy job read it
+    let pendingNotice = null; // { text, id, name } shown once the clip is back after a new clip was made
     let reloadedAt = 0;
 
     // --- Waiting for the proxy -----------------------------------------------------------------
@@ -259,19 +260,17 @@
       rules = r.rules || null;
       fileInfo = r.file || null;
       if (first) { markIn = 0; markOut = frames - 1; }
-      $('undo').hidden = !(fileInfo && fileInfo.canUndo);
-      $('undo').textContent = fileInfo && fileInfo.converted ? 'Ångra konvertering…' : 'Ångra trim…';
       $('convert').disabled = !(fileInfo && fileInfo.trimmable);
-      $('notice').hidden = !pendingNotice;
-      $('notice').textContent = pendingNotice;
-      pendingNotice = '';
+      showNotice(pendingNotice);
+      pendingNotice = null;
       $('wait').hidden = true;
       video.hidden = false;
       $('controls').hidden = false;
       $('scrub').max = frames - 1;
       $('length').textContent = tc(frames);
       const src = info.source || {};
-      $('source').textContent = [prettyCodec(src.codec), src.width && src.height ? src.width + '×' + src.height : '',
+      sourceInfo = src;
+      $('source').textContent = [fileInfo && fileInfo.name, prettyCodec(src.codec), src.width && src.height ? src.width + '×' + src.height : '',
         String(Number(fps.toFixed(3))).replace('.', ',') + ' bilder/s', number(frames) + ' bilder',
         'förhandsvisning ' + info.width + '×' + info.height].filter(Boolean).join(' · ');
       const keep = current;
@@ -390,8 +389,8 @@
       }
       $('clear').disabled = !trimmed();
       $('save').disabled = !(trimmed() && fileInfo && fileInfo.trimmable);
-      $('save').title = fileInfo && !fileInfo.trimmable ? 'Bara .mov, .mp4 och .mxf kan trimmas här (en .mxf blir .mov)'
-        : 'Klipp originalet vid in- och ut-punkten';
+      $('save').title = fileInfo && !fileInfo.trimmable ? 'Bara .mov, .mp4 och .mxf kan ändras här (en .mxf blir .mov)'
+        : 'Spara delen mellan in- och ut-punkten som ett nytt klipp';
       showVerdict(Math.floor(length / fps + 1e-6));
     }
 
@@ -425,7 +424,40 @@
       $('verdict').textContent = v.text;
     }
 
-    // --- Saving and undoing a trim (the job: services/video-proxy) ------------------------------
+    // --- Making a new clip (the job: services/video-proxy) ---------------------------------------
+    // Spara and Transkodera och Spara… save a new clip next to this one, named after it ("-TRIM",
+    // "-TRANSCODE"); this one is left as it is.
+
+    /** The new clip's name: this one's, with what is done added (the job adds -2 … if it is taken). */
+    function newName(converted, ext) {
+      const name = fileInfo.name || '';
+      const own = (/\.[^.]+$/.exec(name) || [''])[0];
+      const base = name.slice(0, name.length - own.length);
+      const kept = ext || (own.toLowerCase() === '.mxf' ? '.mov' : own);
+      return base + (trimmed() ? '-TRIM' : '') + (converted ? '-TRANSCODE' : '') + kept;
+    }
+
+    /** Shows n ({ text, id, name }), with a button to open the new clip; null hides it. */
+    function showNotice(n) {
+      const box = $('notice');
+      box.hidden = !n;
+      box.innerHTML = '';
+      if (!n) return;
+      box.append(document.createTextNode(n.text));
+      if (n.id) {
+        const open = document.createElement('button');
+        open.textContent = 'Visa det nya klippet';
+        open.onclick = () => {
+          data.id = n.id;
+          frames = 0; // another clip: the in and out points start over
+          current = 0;
+          box.hidden = true;
+          busy('Hämtar ' + n.name + '…', 'Förhandsvisningen görs av jobbet, så den finns redan.');
+          load(false);
+        };
+        box.append(open);
+      }
+    }
 
     /** Hides the clip and shows what is going on. */
     function busy(title, text, percent) {
@@ -448,46 +480,50 @@
       $('confirmYes').focus();
     }
 
+    const minutesText = (m) => (m < 2 ? 'någon minut' : 'ungefär ' + Math.round(m) + ' minuter');
+    const gbText = (gb) => (gb < 1 ? Math.max(1, Math.round(gb * 1000)) + ' MB' : String(Math.round(gb * 10) / 10).replace('.', ',') + ' GB');
+
+    /** What both questions end with: the original is kept, the size and time, and the mail. */
+    function newClipText(gb, minutes) {
+      return ' Originalklippet lämnas orört och ett nytt klipp, ungefär ' + gbText(gb) + ' kommer att läggas till. Det kommer att ta ' +
+        minutesText(minutes) + ' och du får ett mail när det är klart så slipper du vänta tills du ser klippet poppa upp i listan.';
+    }
+
+    // Spara's estimate (as convert.js's for Transkodera): ProRes and other intra formats are copied,
+    // so reading from Drive (about 60 MB/s) sets the pace; H.264 and H.265 are re-encoded (about 45
+    // and 25 frames a second at 1920×1080). Then the new clip's proxy (about 117 frames a second).
+    const INTRA_CODECS = /^(prores|dnxh|mjpeg|jpeg2000|v210|v410|rawvideo|cfhd|qtrle|png)/i;
+    function saveEstimate(length) {
+      const part = length / frames;
+      const gb = (fileInfo.size || 0) * part / 1e9;
+      const src = sourceInfo || {};
+      const scale = (src.width * src.height || 1920 * 1080) / (1920 * 1080);
+      const encode = INTRA_CODECS.test(src.codec || '') ? 0 : length / (({ hevc: 25 })[src.codec] || 45) * scale;
+      const seconds = Math.max(gb * 1e9 / 60e6, encode) + length / 117;
+      return { gb, minutes: 1 + seconds / 60 };
+    }
+
     function askSave() {
       const length = markOut - markIn + 1;
       const seconds = Math.floor(length / fps + 1e-6);
       const v = verdict(seconds);
+      const e = saveEstimate(length);
       confirmBox({
-        title: 'Spara trimningen?',
-        text: 'Klippet ersätts av delen ' + tc(markIn) + '–' + tc(markOut) + ', ' + tc(length) + ' lång (i dag ' + tc(frames) +
-          '). Originalet finns kvar som en äldre version i Drive och kan återställas med Ångra trim i 30 dagar, ' +
-          'eller tills klippet flyttas från inkorgen.',
+        title: 'Spara delen som ett nytt klipp?',
+        text: 'Delen ' + tc(markIn) + '–' + tc(markOut) + ', ' + tc(length) + ' lång (av ' + tc(frames) + '), sparas som ' +
+          newName(false) + '.' + newClipText(e.gb, e.minutes),
         warnings: [v.cls === 'bad' ? 'Den nya längden godkänns inte: ' + v.text : ''],
-        yes: 'Spara trim',
+        yes: 'Spara',
         onYes: () => {
-          busy('Startar trimningen…', 'Jobbet startar… det kan ta upp till en minut.');
+          busy('Startar…', 'Jobbet startar… det kan ta upp till en minut.');
           google.script.run.withSuccessHandler((r) => followTrim(r.run)).withFailureHandler(trimFailed)
             .saveTrim(data.id, markIn, markOut, fileInfo.md5);
         },
       });
     }
 
-    function askUndo() {
-      const when = fileInfo.trimmedAt ? ' den ' + new Date(fileInfo.trimmedAt).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' }) : '';
-      const who = fileInfo.trimmedBy ? ' av ' + fileInfo.trimmedBy : '';
-      const what = fileInfo.converted ? 'konverteringen' : 'trimningen';
-      confirmBox({
-        title: 'Ångra ' + what + '?',
-        text: 'Klippet återställs som det var före ' + what + when + who + (fileInfo.converted ? ', med sitt gamla namn' : '') +
-          '. Den ' + (fileInfo.converted ? 'konverterade' : 'trimmade') + ' versionen finns sedan kvar som en äldre version i Drive i 30 dagar.',
-        warnings: [],
-        yes: fileInfo.converted ? 'Ångra konvertering' : 'Ångra trim',
-        onYes: () => {
-          busy('Startar…', 'Jobbet startar… det kan ta upp till en minut.');
-          google.script.run.withSuccessHandler((r) => followTrim(r.run)).withFailureHandler(trimFailed).undoTrim(data.id, fileInfo.md5);
-        },
-      });
-    }
+    // --- Transkodera och Spara (convert.js; the same job as Spara) -----------------------------------------
 
-    // --- Converting (convert.js; the same job as a trim) -----------------------------------------
-
-    const minutesText = (m) => (m < 2 ? 'någon minut' : 'ungefär ' + Math.round(m) + ' minuter');
-    const gbText = (gb) => (gb < 1 ? Math.max(1, Math.round(gb * 1000)) + ' MB' : String(Math.round(gb * 10) / 10).replace('.', ',') + ' GB');
 
     function askConvert() {
       video.pause();
@@ -507,7 +543,7 @@
         (trimmed() ? 'In- och ut-punkten gäller också: bara delen ' + tc(markIn) + '–' + tc(markOut) + ' blir kvar.' : '');
       const list = $('options');
       list.innerHTML = '';
-      if (!r.options.length) $('chooseText').textContent += ' Det finns inga profiler att konvertera till.';
+      if (!r.options.length) $('chooseText').textContent += ' Det finns inga profiler att transkodera till.';
       // Those that can be done first.
       r.options.slice().sort((a, b) => (b.ok ? 1 : 0) - (a.ok ? 1 : 0)).forEach((o) => {
         const b = document.createElement('button');
@@ -549,16 +585,16 @@
     }
 
     function askConversion(o, part, seconds) {
-      const kept = trimmed() ? ' Bara delen ' + tc(markIn) + '–' + tc(markOut) + ' (' + tc(markOut - markIn + 1) + ') blir kvar.' : '';
+      const kept = trimmed() ? ' Bara delen ' + tc(markIn) + '–' + tc(markOut) + ' (' + tc(markOut - markIn + 1) + ') kommer med.' : '';
+      const ext = (/\.[a-z0-9]+$/.exec(o.label) || [''])[0];
       confirmBox({
-        title: 'Konvertera till ' + o.name + '?',
-        text: 'Klippet blir ' + o.label + ': ' + o.changes.join(', ') + '.' + kept + ' Det tar ' + minutesText(o.minutes * part) +
-          ' och blir ungefär ' + gbText(o.gb * part) + '. Originalet finns kvar som en äldre version i Drive och kan återställas ' +
-          'med Ångra konvertering i 30 dagar, eller tills klippet flyttas från inkorgen.',
+        title: 'Transkodera till ' + o.name + '?',
+        text: 'Klippet blir ' + o.label + ': ' + o.changes.join(', ') + '.' + kept + ' Det sparas som ' + newName(true, ext) + '.' +
+          newClipText(o.gb * part, o.minutes * part),
         warnings: lengthWarnings(o, seconds).concat(o.warnings),
-        yes: 'Konvertera',
+        yes: 'Transkodera och Spara',
         onYes: () => {
-          busy('Startar konverteringen…', 'Jobbet startar… det kan ta upp till en minut.');
+          busy('Startar transkodningen…', 'Jobbet startar… det kan ta upp till en minut.');
           google.script.run.withSuccessHandler((r) => followTrim(r.run)).withFailureHandler(trimFailed)
             .saveConversion(data.id, o.key, markIn, markOut, fileInfo.md5);
         },
@@ -574,31 +610,24 @@
       showError(message + hint, backToClip);
     }
 
-    /** Follows the trim (or undo) run until it is done, then shows the clip as it is now. */
+    /** Follows the job until the new clip is saved, then shows this clip again, with a way to the new one. */
     function followTrim(run) {
       google.script.run.withFailureHandler(trimFailed).withSuccessHandler((r) => {
-        const undoing = r.action === 'undo';
         const converting = r.action === 'convert';
         if (r.state === 'error') {
-          return showError((undoing ? 'Ändringen kunde inte ångras: ' : converting ? 'Klippet kunde inte konverteras: '
-            : 'Klippet kunde inte trimmas: ') + r.message, backToClip);
+          return showError((converting ? 'Klippet kunde inte transkoderas: ' : 'Det nya klippet kunde inte sparas: ') + r.message, backToClip);
         }
         if (r.state === 'done') {
-          const named = r.name ? ' Det heter nu ' + r.name + '.' : '';
-          pendingNotice = undoing ? 'Ändringen är ångrad: klippet är som före den.' + named
-            : converting ? 'Klippet är konverterat.' + named + ' Originalet kan återställas med Ångra konvertering tills klippet flyttas från inkorgen (högst 30 dagar).'
-            : 'Klippet är trimmat till ' + hms(r.seconds) + '.' + named + ' Originalet kan återställas med Ångra trim tills klippet flyttas från inkorgen (högst 30 dagar).';
-          frames = 0; // a new clip: the in and out points start over
-          current = 0;
-          busy('Hämtar det ' + (undoing ? 'återställda' : converting ? 'konverterade' : 'trimmade') + ' klippet…');
+          pendingNotice = { id: r.id, name: r.name,
+            text: 'Sparat som ' + r.name + ' (' + hms(r.seconds) + '). Det kommer in i Video Inbox inom en minut; originalet är som förut.' };
+          busy('Hämtar klippet…');
           return load(false);
         }
         if (r.state === 'starting') busy('Startar…', 'Jobbet startar… det kan ta upp till en minut.');
-        else if (undoing) busy('Återställer originalet…', 'Den äldre versionen läggs tillbaka i Drive.');
-        else if (r.step === 'upload') busy('Sparar det ' + (converting ? 'konverterade' : 'trimmade') + ' klippet i Drive…', 'Det tar en stund för stora klipp.');
-        else if (r.step === 'proxy') busy('Gör en förhandsvisning av det ' + (converting ? 'konverterade' : 'trimmade') + ' klippet…', '');
-        else if (converting) busy('Konverterar klippet… ' + r.percent + ' %', 'Du kan stänga fönstret: konverteringen fortsätter.', r.percent);
-        else busy('Trimmar klippet… ' + r.percent + ' %', '', r.percent);
+        else if (r.step === 'upload') busy('Sparar det nya klippet i Drive…', 'Det tar en stund för stora klipp.');
+        else if (r.step === 'proxy') busy('Gör en förhandsvisning av det nya klippet…', '');
+        else busy((converting ? 'Transkoderar… ' : 'Klipper ut delen… ') + r.percent + ' %',
+          'Du kan stänga fönstret: jobbet fortsätter, och det nya klippet kommer in i Video Inbox.', r.percent);
         setTimeout(() => followTrim(run), 3000);
       }).trimStatus(data.id, run);
     }
@@ -618,7 +647,6 @@
     click('setOut', setOut);
     click('clear', clearMarks);
     click('save', askSave);
-    click('undo', askUndo);
     click('convert', askConvert);
     $('scrub').addEventListener('input', () => seek(Number($('scrub').value)));
 

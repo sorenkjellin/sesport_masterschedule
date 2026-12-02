@@ -23,7 +23,7 @@ echo "Running the job's tests..."
 }
 
 # MODE, FILE_ID, OBJECT, REQUESTED_BY and so on are added by the Asset Manager for each run. One
-# video per execution. A proxy, or a trimmed clip, is written to the job's memory before it is
+# video per execution. A proxy, or a new clip, is written to the job's memory before it is
 # uploaded: up to 24 GB for a trim (TRIM_MAX_BYTES in player.js), hence 32 GiB, which needs 8 CPUs.
 # No retries: the status in the bucket says why it failed, and the window offers to try again.
 gcloud run jobs deploy "$JOB" \
@@ -39,4 +39,4 @@ gcloud run jobs deploy "$JOB" \
   --memory 32Gi
 
 echo
-echo "Deployed. Video Inbox (Ready to trim) and Inkorg → Visa och trimma vald video start it."
+echo "Deployed. Video Inbox (Ready for edit) and Inkorg → Visa och ändra valt klipp start it."

@@ -132,7 +132,7 @@ test('the job: "working", then the proxy, then "done" with what the player needs
   assert.equal(api.writes[1].type, 'video/mp4');
   assert.deepEqual(api.writes[2].value, Object.assign({ state: 'done' }, info, { updated: '2026-11-30T10:00:00.000Z' }));
   assert.deepEqual(fs.readdirSync(tmpDir), [], 'the local file is removed');
-  assert.deepEqual(readies, ['F Working on it...', 'F Yes'], 'Ready to trim in Video Inbox');
+  assert.deepEqual(readies, ['F Working on it...', 'F Yes'], 'Ready for edit in Video Inbox');
 });
 
 test('the job: a failure is written as the status, and the job fails', async () => {
@@ -245,13 +245,13 @@ test('the relay passes Drive\'s errors on, so ffmpeg fails with them', { skip: !
   }
 });
 
-test('Ready to trim is written to the clip\'s row by header; a clip not in the tab, or a failing write, does not stop the job', async () => {
+test('Ready for edit is written to the clip\'s row by header; a clip not in the tab, or a failing write, does not stop the job', async () => {
   const { readyWriter } = require('../src/main');
   const calls = [];
   const fetchFn = async (url, init = {}) => {
     calls.push({ url, body: init.body });
     if (url.includes(':batchGet')) {
-      return { ok: true, json: async () => ({ valueRanges: [{ values: [['Drive file ID', 'Name', 'Probe status', 'Ready to trim']] },
+      return { ok: true, json: async () => ({ valueRanges: [{ values: [['Drive file ID', 'Name', 'Probe status', 'Ready for edit']] },
         { values: [['Drive file ID'], ['a'], ['F']] }] }) };
     }
     return { ok: true, json: async () => ({}) };

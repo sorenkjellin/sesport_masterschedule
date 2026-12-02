@@ -179,7 +179,7 @@ test('the errors say what to do: a wrong key, no right to start the job, not a v
   const badKey = project({ fetch: () => ({ code: 403, body: '<Error><Code>SignatureDoesNotMatch</Code></Error>' }) });
   assert.throws(() => badKey.gas.videoProxy('vid1'), /PROXY_KEY_ID, PROXY_KEY_SECRET\) stämmer inte: SignatureDoesNotMatch/);
   const noRole = project({ runCode: 403 });
-  assert.throws(() => noRole.gas.videoProxy('vid1'), /Du får inte starta jobbet som gör förhandsvisningar och trimningar\. .*"Cloud Run Jobs Executor With Overrides" på jobbet video-proxy/);
+  assert.throws(() => noRole.gas.videoProxy('vid1'), /Du får inte starta jobbet som gör förhandsvisningar och nya klipp\. .*"Cloud Run Jobs Executor With Overrides" på jobbet video-proxy/);
   const text = project();
   assert.throws(() => text.gas.videoProxy('txt1'), /"notes\.txt" är ingen video/);
   const unset = project({ props: { DMC_GCP_PROJECT: 'sesport' } });
@@ -231,13 +231,12 @@ const MD5 = '0123456789abcdef0123';
 const envOf = (started) => Object.fromEntries(started.overrides.containerOverrides[0].env.map((e) => [e.name, e.value]));
 const fresh = () => new Date(Date.now() - 5000).toISOString();
 
-test('the window learns what it needs to trim: the content, and whether it can be undone', () => {
+test('the window learns what it needs to trim: the content and its name', () => {
   const { gas } = project({ fetch: statusFetch(DONE),
     files: { vid1: { id: 'vid1', name: 'Mål.mov', mimeType: 'video/quicktime', md5Checksum: MD5, size: '100',
       properties: { 'sesport.trimmedFrom': 'rev-1', 'sesport.trimmedAt': '2026-11-30T09:30:00Z', 'sesport.trimmedBy': 'a@b' } } } });
   const r = gas.videoProxy('vid1');
-  assert.deepEqual(JSON.parse(JSON.stringify(r.file)), { md5: MD5, canUndo: true, trimmedAt: '2026-11-30T09:30:00Z', trimmedBy: 'a@b',
-    converted: '', name: 'Mål.mov', trimmable: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(r.file)), { md5: MD5, name: 'Mål.mov', size: 100, trimmable: true });
 });
 
 test('Spara trim starts the job in trim mode with the frames, the content it saw and a run ID', () => {
@@ -247,7 +246,7 @@ test('Spara trim starts the job in trim mode with the frames, the content it saw
   assert.deepEqual(envOf(started[0]), { REQUESTED_BY: 'user@example.com', FILE_ID: 'vid1', OBJECT: 'trims/vid1', EXPECTED_MD5: MD5,
     RUN_ID: r.run, MODE: 'trim', IN_FRAME: '20', OUT_FRAME: '69' });
   assert.equal(cache['trim-start:vid1'], r.run);
-  assert.throws(() => gas.saveTrim('vid1', 20, 69, MD5), /Klippet trimmas redan/, 'not twice at once');
+  assert.throws(() => gas.saveTrim('vid1', 20, 69, MD5), /Ett nytt klipp görs redan/, 'not twice at once');
 });
 
 test('Spara trim refuses a changed file, wrong points, the whole clip, a running trim, a format it cannot write, or too big a result', () => {
@@ -257,22 +256,12 @@ test('Spara trim refuses a changed file, wrong points, the whole clip, a running
   assert.throws(() => p().gas.saveTrim('vid1', 0, 1500, MD5), /In- och ut-punkten stämmer inte/, 'past the last frame');
   assert.throws(() => p().gas.saveTrim('vid1', 0, 1499, MD5), /Sätt en in- eller ut-punkt först/);
   const running = p({ fetch: statusFetch(DONE, [], { state: 'working', action: 'trim', run: 'x', updated: fresh() }) });
-  assert.throws(() => running.gas.saveTrim('vid1', 20, 69, MD5), /Klippet trimmas redan/);
+  assert.throws(() => running.gas.saveTrim('vid1', 20, 69, MD5), /Ett nytt klipp görs redan/);
   const avi = p({ files: { vid1: { id: 'vid1', name: 'a.avi', mimeType: 'video/x-msvideo', md5Checksum: MD5 } } });
   assert.throws(() => avi.gas.saveTrim('vid1', 20, 69, MD5), /bara \.mov, \.mp4 och \.mxf/);
   const huge = p({ files: { vid1: { id: 'vid1', name: 'a.mov', mimeType: 'video/quicktime', md5Checksum: MD5, size: String(100e9) } } });
-  assert.throws(() => huge.gas.saveTrim('vid1', 0, 999, MD5), /ungefär 67 GB, och här går det att trimma klipp upp till 24 GB/);
+  assert.throws(() => huge.gas.saveTrim('vid1', 0, 999, MD5), /ungefär 67 GB, och här går det att spara klipp upp till 24 GB/);
   for (const x of [running, avi, huge]) assert.equal(x.started.length, 0);
-});
-
-test('Ångra trim starts the job in undo mode, only for a trimmed clip', () => {
-  const plain = project({ fetch: statusFetch(DONE) });
-  assert.throws(() => plain.gas.undoTrim('vid1', MD5), /ingen trimning att ångra/);
-  const trimmed = project({ fetch: statusFetch(DONE), files: { vid1: { id: 'vid1', name: 'Mål.mov', mimeType: 'video/quicktime',
-    md5Checksum: MD5, properties: { 'sesport.trimmedFrom': 'rev-1' } } } });
-  const r = trimmed.gas.undoTrim('vid1', MD5);
-  assert.equal(envOf(trimmed.started[0]).MODE, 'undo');
-  assert.equal(envOf(trimmed.started[0]).RUN_ID, r.run);
 });
 
 test('following a trim: starting until this run reports, its progress, and an error or a job gone quiet', () => {
@@ -282,28 +271,14 @@ test('following a trim: starting until this run reports, its progress, and an er
   assert.equal(gas.trimStatus('vid1', 'run-1').state, 'starting', 'an earlier trim\'s "done" is not this one');
   trim = { state: 'working', action: 'trim', step: 'trim', percent: 40, run: 'run-1', updated: fresh() };
   assert.deepEqual(JSON.parse(JSON.stringify(gas.trimStatus('vid1', 'run-1'))),
-    { state: 'working', action: 'trim', step: 'trim', percent: 40, md5: '', message: '', name: '' });
+    { state: 'working', action: 'trim', step: 'trim', percent: 40, id: '', name: '', message: '' });
   trim = { state: 'error', action: 'trim', message: 'Klippet ändrades medan det trimmades.', run: 'run-1', updated: fresh() };
   assert.equal(gas.trimStatus('vid1', 'run-1').message, 'Klippet ändrades medan det trimmades.');
   trim = { state: 'working', action: 'trim', step: 'trim', percent: 40, run: 'run-1', updated: new Date(Date.now() - 4 * 60000).toISOString() };
-  assert.match(gas.trimStatus('vid1', 'run-1').message, /Trimningen avbröts/);
+  assert.match(gas.trimStatus('vid1', 'run-1').message, /Jobbet avbröts/);
   delete cache['trim-start:vid1'];
   trim = null;
   assert.match(gas.trimStatus('vid1', 'run-2').message, /Trimningen startade inte/);
-});
-
-test('a finished trim: the clip is probed again into its Video Inbox row, once', () => {
-  const headers = ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', 'Frame rate', 'Width', 'Height', 'Codec', 'Mbit',
-    'Scan', 'Bit depth', 'Alpha', 'Audio', 'Probe status'];
-  const inbox = new FakeSheet('Video Inbox', [headers, ['other', 'b.mov'], ['vid1', 'Mål.mov', '', '', '', '', '', '', '', '', '', '', '', '', '', 'Probed 2026-11-30 09:00']]);
-  const trim = { state: 'done', action: 'trim', run: 'run-1', md5: 'new', seconds: 2, updated: fresh() };
-  const { gas, started } = project({ sheetName: 'Video Profiles', rows: [], fetch: statusFetch(DONE, [], trim), extraSheets: [inbox] });
-  assert.equal(gas.trimStatus('vid1', 'run-1').state, 'done');
-  assert.equal(started.length, 1);
-  assert.deepEqual(envOf(started[0]), { FILE_IDS: 'vid1', REQUESTED_BY: 'user@example.com' });
-  assert.match(inbox.getRange(3, 16).getValue(), /^Queued /);
-  gas.trimStatus('vid1', 'run-1');
-  assert.equal(started.length, 1, 'once');
 });
 
 test('a clip being trimmed opens as "trimming", so the window follows the trim', () => {
@@ -313,8 +288,8 @@ test('a clip being trimmed opens as "trimming", so the window follows the trim',
 
 // --- Proxies in advance, and leaving the inbox -------------------------------------------------------
 
-test('Ready to trim: an empty cell gets "Yes" when the proxy is there, else the job ("Waiting to start job..."); others are left alone', () => {
-  const inbox = new FakeSheet('Video Inbox', [['Drive file ID', 'Name', 'Probe status', 'Ready to trim'],
+test('Ready for edit: an empty cell gets "Yes" when the proxy is there, else the job ("Waiting to start job..."); others are left alone', () => {
+  const inbox = new FakeSheet('Video Inbox', [['Drive file ID', 'Name', 'Probe status', 'Ready for edit'],
     ['vid1', 'Mål.mov', '', ''], ['mxf1', 'a.mxf', '', ''], ['txt1', 'notes.txt', '', ''], ['vid2', 'b.mov', '', 'Working on it...'],
     ['gone', 'gone.mov', '', '']]);
   const { gas, started } = project({ sheetName: 'Other', extraSheets: [inbox],
@@ -330,13 +305,13 @@ test('Ready to trim: an empty cell gets "Yes" when the proxy is there, else the 
 });
 
 test('the window starting a proxy writes "Waiting to start job..." in the clip\'s row', () => {
-  const inbox = new FakeSheet('Video Inbox', [['Drive file ID', 'Name', 'Ready to trim'], ['vid1', 'Mål.mov', '']]);
+  const inbox = new FakeSheet('Video Inbox', [['Drive file ID', 'Name', 'Ready for edit'], ['vid1', 'Mål.mov', '']]);
   const { gas } = project({ sheetName: 'Other', extraSheets: [inbox] });
   assert.equal(gas.videoProxy('vid1').state, 'starting');
   assert.equal(inbox.getRange(2, 3).getValue(), 'Waiting to start job...');
 });
 
-test('leaving the inbox for production: the older versions, the trim\'s properties and the proxies go', () => {
+test('leaving the inbox: the proxies and the trim status go, and the file is otherwise untouched', () => {
   const calls = [];
   const { gas, updates, removed, revisions } = project({ fetch: (url, options) => {
     calls.push(`${(options.method || 'get').toUpperCase()} ${decodeURIComponent(url.replace('https://storage.googleapis.com/storage/v1/b/proxies-bucket/o', ''))}`);
@@ -344,27 +319,24 @@ test('leaving the inbox for production: the older versions, the trim\'s properti
     if (url.includes('prefix=trims')) return { code: 200, body: { items: [{ name: 'trims/vid1.json' }] } };
     return { code: 204, body: '' };
   } });
-  revisions.vid1 = ['rev-1', 'rev-2', 'rev-3'];
-  assert.deepEqual(JSON.parse(JSON.stringify(gas.leaveInbox_('vid1', true))), { versions: 2, objects: 3 });
-  assert.deepEqual(removed, ['rev-1', 'rev-2'], 'all but the newest');
-  assert.deepEqual(JSON.parse(JSON.stringify(updates[0].properties)), { 'sesport.trimmedFrom': null, 'sesport.trimmedFromMd5': null, 'sesport.trimmedFromDuration': null,
-    'sesport.trimmedAt': null, 'sesport.trimmedBy': null, 'sesport.trim': null, 'sesport.trimmedFromName': null, 'sesport.converted': null });
+  revisions.vid1 = ['rev-1', 'rev-2'];
+  assert.equal(gas.leaveInbox_('vid1'), 3);
+  assert.deepEqual(removed, [], 'its versions are not touched');
+  assert.deepEqual(updates, []);
   assert.deepEqual(calls, ['GET ?fields=items(name)&prefix=proxies/vid1-', 'GET ?fields=items(name)&prefix=trims/vid1.',
     'DELETE /proxies/vid1-aaa.mp4', 'DELETE /proxies/vid1-aaa.json', 'DELETE /trims/vid1.json']);
 });
 
-test('leaving the inbox by Delete keeps the versions; failures are logged and never stop it', () => {
-  const { gas, removed, revisions } = project({ fetch: () => ({ code: 403, body: 'forbidden' }) });
-  revisions.vid1 = ['rev-1', 'rev-2'];
-  assert.deepEqual(JSON.parse(JSON.stringify(gas.leaveInbox_('vid1', false))), { versions: 0, objects: 0 });
-  assert.deepEqual(removed, []);
+test('leaving the inbox: a failure is logged and never stops it', () => {
+  const { gas } = project({ fetch: () => ({ code: 403, body: 'forbidden' }) });
+  assert.equal(gas.leaveInbox_('vid1'), 0);
   assert.ok(gas.fakes.logs.some((l) => l.includes('The proxies of vid1 were not deleted')));
 });
 
 // --- Konvertera… (convert.js) -------------------------------------------------------------------------
 
 const INBOX_ALL = ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', 'Frame rate', 'Width', 'Height', 'Codec', 'Mbit',
-  'Scan', 'Bit depth', 'Alpha', 'Audio', 'Probe status', 'Ready to trim'];
+  'Scan', 'Bit depth', 'Alpha', 'Audio', 'Probe status', 'Ready for edit'];
 const PHONE = { 'sesport.codec': 'H.264 High', 'sesport.frameRate': '25', 'sesport.width': '1920', 'sesport.height': '1080', 'sesport.mbit': '17',
   'sesport.scan': 'Progressive', 'sesport.bitDepth': '8', 'sesport.alpha': 'No', 'sesport.audio': 'stereo (2 ch)', 'sesport.duration': '60' };
 
@@ -432,7 +404,10 @@ test('Konvertera starts the job in trim mode with the target, worked out again h
   const env = envOf(started[0]);
   assert.equal(env.MODE, 'trim');
   assert.equal(env.RUN_ID, r.run);
-  assert.deepEqual([env.IN_FRAME, env.OUT_FRAME], ['0', '1499']);
+  assert.deepEqual([env.IN_FRAME, env.OUT_FRAME, env.TRIMMED], ['0', '1499', '0'], 'the whole clip: not trimmed');
+  const cut = converting({ profiles: [['Playout', 'ProRes 422*', 25, '', '', '', '', '', '', '']] });
+  cut.gas.saveConversion('vid1', 'Playout', 10, 1499, MD5);
+  assert.equal(envOf(cut.started[0]).TRIMMED, '1', 'with an in point: trimmed too');
   assert.equal(JSON.parse(env.TARGET).label, 'ProRes 422 HQ, .mov');
   const again = converting({ profiles: [['Fifty', '', 50, '', '', '', '', '', '', '']] });
   assert.throws(() => again.gas.saveConversion('vid1', 'Fifty', 0, 1499, MD5), /Bildfrekvensen/);
@@ -448,10 +423,52 @@ test('Konvertera refuses a result too big for the job, and says to trim', () => 
   assert.equal(started.length, 0);
 });
 
-test('a finished conversion that renamed the clip writes the new name in its Video Inbox row', () => {
-  const inbox = new FakeSheet('Video Inbox', [INBOX_ALL, ['vid1', 'clip.mxf']]);
-  const done = { state: 'done', action: 'convert', run: 'run-1', md5: 'new', seconds: 2, name: 'clip.mov', updated: fresh() };
-  const { gas } = project({ sheetName: 'Other', fetch: statusFetch(DONE, [], done), extraSheets: [inbox] });
-  assert.equal(gas.trimStatus('vid1', 'run-1').name, 'clip.mov');
-  assert.equal(inbox.getRange(2, 2).getValue(), 'clip.mov');
+test('converting: H.264 and H.265 are written as .mp4, also from a ProRes .mov', () => {
+  const prores = Object.assign({}, PHONE, { 'sesport.codec': 'ProRes 422', 'sesport.mbit': '120', 'sesport.bitDepth': '10' });
+  const o = optionsOf(converting({ profiles: [['Web', 'H.264 High', '', '', '', 20, '', '', '', '']], name: 'Elitloppet_Prores.mov', props: prores }).gas);
+  assert.equal(o.Web.target.container, 'mp4');
+  assert.equal(o.Web.label, 'H.264 High, .mp4');
+  assert.ok(o.Web.changes.includes('.mov → .mp4'));
+});
+
+
+// --- Mailing whoever started a new clip -----------------------------------------------------------
+
+test('a new clip being made is remembered with who started it, and they are mailed once it is done', () => {
+  let trim = null;
+  const { gas } = project({ sheetName: 'Video Inbox', fetch: statusFetch(DONE, [], () => trim) });
+  const { run } = gas.saveTrim('vid1', 20, 69, MD5);
+  const jobs = () => JSON.parse(gas.fakes.properties.getProperty('NEW_CLIP_JOBS'));
+  assert.deepEqual(jobs().map((j) => [j.run, j.fileId, j.from, j.by]), [[run, 'vid1', 'Mål.mov', 'user@example.com']]);
+  assert.equal(gas.mailFinishedNewClips_(), 0, 'no status yet: waits');
+  trim = { state: 'working', action: 'trim', run, updated: fresh() };
+  assert.equal(gas.mailFinishedNewClips_(), 0, 'working: waits');
+  assert.equal(jobs().length, 1);
+  trim = { state: 'done', action: 'trim', run, id: 'NEW1', name: 'Mål-TRIM.mov', seconds: 2, updated: fresh() };
+  assert.equal(gas.mailFinishedNewClips_(), 1);
+  const [mail] = gas.fakes.mail;
+  assert.equal(mail.to, 'user@example.com');
+  assert.equal(mail.subject, 'Nytt klipp klart: Mål-TRIM.mov');
+  assert.match(mail.body, /Mål-TRIM\.mov är klart: utklippt från Mål\.mov, som är orört/);
+  assert.match(mail.body, /https:\/\/drive\.google\.com\/file\/d\/NEW1/);
+  assert.match(mail.body, /#gid=/, 'a link to Video Inbox');
+  assert.deepEqual(jobs(), [], 'forgotten once mailed');
+  assert.equal(gas.mailFinishedNewClips_(), 0);
+  assert.equal(gas.fakes.mail.length, 1, 'once');
+});
+
+test('a new clip that failed, or whose job died, is mailed about too; another run\'s status is not this one', () => {
+  let trim = { state: 'done', action: 'convert', run: 'someone-else', id: 'X', name: 'x.mp4', updated: fresh() };
+  const { gas } = project({ sheetName: 'Video Inbox', fetch: statusFetch(DONE, [], () => trim) });
+  const { run } = gas.saveTrim('vid1', 20, 69, MD5);
+  assert.equal(gas.mailFinishedNewClips_(), 0, 'not this run');
+  trim = { state: 'error', action: 'convert', run, message: 'HDR-klipp kan inte transkoderas än.', updated: fresh() };
+  assert.equal(gas.mailFinishedNewClips_(), 1);
+  assert.equal(gas.fakes.mail[0].subject, 'Det nya klippet blev inte klart: Mål.mov');
+  assert.match(gas.fakes.mail[0].body, /HDR-klipp kan inte transkoderas än/);
+  const died = project({ sheetName: 'Video Inbox', fetch: statusFetch(DONE, [], () => trim) });
+  const r2 = died.gas.saveTrim('vid1', 20, 69, MD5);
+  trim = { state: 'working', action: 'trim', run: r2.run, updated: new Date(Date.now() - 10 * 60000).toISOString() };
+  assert.equal(died.gas.mailFinishedNewClips_(), 1);
+  assert.match(died.gas.fakes.mail[0].body, /avbröts/);
 });

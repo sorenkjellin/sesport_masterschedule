@@ -59,6 +59,12 @@ function runWatcher_() {
       }
     },
   });
+  // Whoever started a new clip (Spara, Transkodera och Spara) hears when it is done.
+  try {
+    mailFinishedNewClips_();
+  } catch (e) {
+    console.log('No mails about new clips: ' + e.message);
+  }
   // Probe results arrive after the tab was rebuilt (the job writes them), so a run that did not just
   // rebuild it validates, when something changed; a rebuild validates by itself.
   if (!watched.length) {

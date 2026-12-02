@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const convert = require('../src/convert');
-const { trim, undo } = require('../src/main');
+const { trim } = require('../src/main');
 
 const has = (cmd, args) => { try { return execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'] }).toString(); } catch (e) { return null; } };
 const FFMPEG = has('ffmpeg', ['-hide_banner', '-encoders']);
@@ -95,12 +95,6 @@ test('HDR and portrait clips are refused for now; copying is always fine', () =>
   assert.equal(convert.unsupported(source(), target()), '');
 });
 
-test('the new name has the container\'s extension', () => {
-  assert.equal(convert.convertedName('Mål 1.mxf', 'mov'), 'Mål 1.mov');
-  assert.equal(convert.convertedName('a.b.MP4', 'mov'), 'a.b.mov');
-  assert.equal(convert.convertedName('clip', 'mp4'), 'clip.mp4');
-});
-
 // --- The job, end to end ----------------------------------------------------------------------
 
 function fakeDrive(file) {
@@ -127,17 +121,13 @@ function fakeApi(files, dir) {
     writeJson: async (bucket, object, value) => { writes.push({ object, value }); },
     uploadFile: async (bucket, object) => { writes.push({ object }); },
     getFile: async (id) => JSON.parse(JSON.stringify(files[id])),
-    uploadNewVersion: async (id, { body, size, contentType, properties, metadata }) => {
+    freeName: async (parent, name) => name,
+    createFile: async ({ parent, name, body, size, contentType, description }) => {
       const kept = path.join(dir, `uploaded-${uploads.length}`);
       fs.writeFileSync(kept, Buffer.from(await new Response(body).arrayBuffer()));
       assert.equal(fs.statSync(kept).size, size);
-      uploads.push({ id, kept, contentType, properties, metadata });
-      if (metadata) Object.assign(files[id], metadata);
-      files[id].properties = Object.assign({}, files[id].properties, properties);
-      Object.keys(files[id].properties).forEach((k) => { if (files[id].properties[k] === null) delete files[id].properties[k]; });
-      files[id].md5Checksum = 'new-md5-' + uploads.length;
-      files[id].headRevisionId = 'rev-' + (uploads.length + 1);
-      return { id, md5Checksum: files[id].md5Checksum, headRevisionId: files[id].headRevisionId };
+      uploads.push({ parent, name, kept, contentType, description });
+      return { id: 'NEW' + uploads.length, name, md5Checksum: 'new-md5-' + uploads.length };
     },
   };
 }
@@ -147,15 +137,15 @@ const frameHashes = (file) => execFileSync('ffmpeg', ['-v', 'error', '-i', file,
   .toString().split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(',').pop().trim());
 
 /** Makes a clip with ffmpeg args, converts it with target (in and out frames), and gives what came out. */
-async function convertClip(name, makeArgs, { inFrame, outFrame, target: t, mimeType }) {
+async function convertClip(name, makeArgs, { inFrame, outFrame, trimmed = true, target: t, mimeType }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'convert-e2e-'));
   const original = path.join(dir, name);
   execFileSync('ffmpeg', ['-hide_banner', '-v', 'error', '-y', ...makeArgs, original]);
   const drive = await fakeDrive(original);
-  const files = { F: { id: 'F', name, mimeType, md5Checksum: 'm1', headRevisionId: 'rev-1', properties: { 'sesport.duration': '2' } } };
+  const files = { F: { id: 'F', name, mimeType, md5Checksum: 'm1', parents: ['INBOX'] } };
   const api = fakeApi(files, dir);
   try {
-    const done = await trim({ fileId: 'F', bucket: 'b', object: 'trims/F', inFrame, outFrame, expectedMd5: 'm1', requestedBy: 'a@b', target: t },
+    const done = await trim({ fileId: 'F', bucket: 'b', object: 'trims/F', inFrame, outFrame, trimmed, expectedMd5: 'm1', requestedBy: 'a@b', target: t },
       { api, source: drive.url, tmpDir: dir, make: async () => { throw new Error('no proxy in this test'); },
         now: () => new Date('2026-12-02T12:00:00Z') });
     return { dir, original, done, files, api, up: api.uploads[0], close: () => { drive.close(); } };
@@ -171,11 +161,10 @@ test('end to end: an H.264 phone-like .mp4 becomes ProRes 422 HQ 1920×1080 in a
     '-c:v', 'libx264', '-c:a', 'aac', '-ac', '2'], { inFrame: 5, outFrame: 44, mimeType: 'video/mp4',
     target: target({ width: 1920, height: 1080, audio: [1, 1, 1, 1, 1, 1, 1, 1] }) });
   try {
-    assert.deepEqual(r.done, { state: 'done', action: 'convert', md5: 'new-md5-1', frames: 40, seconds: 1, name: 'phone.mov' });
-    assert.deepEqual(r.up.metadata, { name: 'phone.mov', mimeType: 'video/quicktime' });
+    assert.deepEqual(r.done, { state: 'done', action: 'convert', id: 'NEW1', name: 'phone-TRIM-TRANSCODE.mov', frames: 40, seconds: 1 });
     assert.equal(r.up.contentType, 'video/quicktime');
-    assert.equal(r.up.properties['sesport.trimmedFromName'], 'phone.mp4');
-    assert.equal(r.up.properties['sesport.converted'], 'ProRes 422 HQ, .mov');
+    assert.equal(r.up.parent, 'INBOX');
+    assert.equal(r.up.description, 'phone.mp4, trimmad till bild 5–44 och konverterad till ProRes 422 HQ, .mov, av a@b 2026-12-02 12:00 UTC.');
     const streams = probe(r.up.kept);
     const v = streams.find((s) => s.codec_type === 'video');
     assert.equal(v.codec_name, 'prores');
@@ -185,7 +174,7 @@ test('end to end: an H.264 phone-like .mp4 becomes ProRes 422 HQ 1920×1080 in a
     const audio = streams.filter((s) => s.codec_type === 'audio');
     assert.equal(audio.length, 8);
     assert.ok(audio.every((a) => a.codec_name === 'pcm_s24le' && a.channels === 1 && a.sample_rate === '48000'));
-    assert.equal(r.files.F.name, 'phone.mov');
+    assert.equal(r.files.F.name, 'phone.mp4', 'the original keeps its name');
   } finally {
     r.close();
     fs.rmSync(r.dir, { recursive: true, force: true });
@@ -196,11 +185,11 @@ test('end to end: interlaced ProRes in MXF to H.264 High in .mp4, deinterlaced, 
   const r = await convertClip('i50.mxf', ['-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=25:duration=2', '-f', 'lavfi', '-i', 'sine=f=440:d=2',
     '-f', 'lavfi', '-i', 'sine=f=660:d=2', '-map', '0', '-map', '1', '-map', '2', '-c:v', 'prores_ks', '-profile:v', '3',
     '-flags', '+ildct+ilme', '-field_order', 'tt', '-c:a', 'pcm_s24le', '-ar', '48000', '-ac', '1'],
-  { inFrame: 0, outFrame: 49, mimeType: 'application/mxf', target: target({ scan: 'progressive', audio: [2], container: 'mp4',
+  { inFrame: 0, outFrame: 49, trimmed: false, mimeType: 'application/mxf', target: target({ scan: 'progressive', audio: [2], container: 'mp4',
     video: { codec: 'h264', profile: 'high', pixFmt: 'yuv420p', kbit: 15000, maxKbit: 20000 }, label: 'H.264 High, .mp4' }) });
   try {
-    assert.equal(r.done.name, 'i50.mp4');
-    assert.deepEqual(r.up.metadata, { name: 'i50.mp4', mimeType: 'video/mp4' });
+    assert.equal(r.done.name, 'i50-TRANSCODE.mp4', 'the whole clip: not -TRIM');
+    assert.equal(r.up.contentType, 'video/mp4');
     const streams = probe(r.up.kept);
     const v = streams.find((s) => s.codec_type === 'video');
     assert.equal(v.codec_name, 'h264');
@@ -215,21 +204,13 @@ test('end to end: interlaced ProRes in MXF to H.264 High in .mp4, deinterlaced, 
   }
 });
 
-test('end to end: an MXF becomes a .mov without re-encoding (the same frames), and undo puts the .mxf back', { skip: !CAN && 'ffmpeg with prores_ks is not installed' }, async () => {
+test('end to end: an MXF becomes a .mov without re-encoding (the same frames)', { skip: !CAN && 'ffmpeg with prores_ks is not installed' }, async () => {
   const r = await convertClip('clip.mxf', ['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25:duration=2', '-f', 'lavfi', '-i', 'sine=d=2',
     '-c:v', 'prores_ks', '-profile:v', '2', '-c:a', 'pcm_s24le', '-ar', '48000', '-ac', '1'],
-  { inFrame: 0, outFrame: 49, mimeType: 'application/mxf', target: target({ video: 'copy', label: 'som den är, .mov' }) });
+  { inFrame: 0, outFrame: 49, trimmed: false, mimeType: 'application/mxf', target: target({ video: 'copy', label: 'samma innehåll, .mov' }) });
   try {
     assert.deepEqual(frameHashes(r.up.kept), frameHashes(r.original), 'every frame unchanged');
-    assert.equal(r.files.F.name, 'clip.mov');
-    const bytes = fs.readFileSync(r.original);
-    r.api.downloadRevision = async () => new Response(bytes, { headers: { 'content-length': String(bytes.length), 'content-type': 'application/mxf' } });
-    r.api.readJson = async () => null;
-    const undone = await undo({ fileId: 'F', bucket: 'b', object: 'trims/F', expectedMd5: 'new-md5-1' }, { api: r.api });
-    assert.equal(undone.name, 'clip.mxf');
-    assert.deepEqual(r.api.uploads[1].metadata, { name: 'clip.mxf', mimeType: 'application/mxf' });
-    assert.equal(r.files.F.name, 'clip.mxf');
-    assert.deepEqual(r.files.F.properties, { 'sesport.duration': '2' }, 'the conversion\'s properties gone');
+    assert.equal(r.done.name, 'clip-TRANSCODE.mov');
   } finally {
     r.close();
     fs.rmSync(r.dir, { recursive: true, force: true });
@@ -238,9 +219,9 @@ test('end to end: an MXF becomes a .mov without re-encoding (the same frames), a
 
 test('end to end: a clip without sound gets silent stereo when the profile wants it', { skip: !CAN && 'ffmpeg with prores_ks is not installed' }, async () => {
   const r = await convertClip('mute.mov', ['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25:duration=2', '-c:v', 'libx264'],
-    { inFrame: 0, outFrame: 49, mimeType: 'video/quicktime', target: target({ audio: [2] }) });
+    { inFrame: 0, outFrame: 49, trimmed: false, mimeType: 'video/quicktime', target: target({ audio: [2] }) });
   try {
-    assert.equal(r.up.metadata, undefined, 'still a .mov: no new name');
+    assert.equal(r.done.name, 'mute-TRANSCODE.mov');
     const audio = probe(r.up.kept).filter((s) => s.codec_type === 'audio');
     assert.deepEqual(audio.map((a) => [a.codec_name, a.channels]), [['pcm_s24le', 2]]);
   } finally {
@@ -249,13 +230,13 @@ test('end to end: a clip without sound gets silent stereo when the profile wants
   }
 });
 
-test('a trim of an MXF writes a .mov and renames the file', { skip: !CAN && 'ffmpeg with prores_ks is not installed' }, async () => {
+test('a trim of an MXF writes a .mov', { skip: !CAN && 'ffmpeg with prores_ks is not installed' }, async () => {
   const r = await convertClip('cut.mxf', ['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25:duration=2', '-c:v', 'prores_ks', '-profile:v', '2'],
     { inFrame: 10, outFrame: 29, mimeType: 'application/mxf', target: null });
   try {
     assert.equal(r.done.action, 'trim');
-    assert.equal(r.done.name, 'cut.mov');
-    assert.deepEqual(r.up.metadata, { name: 'cut.mov', mimeType: 'video/quicktime' });
+    assert.equal(r.done.name, 'cut-TRIM.mov');
+    assert.equal(r.up.contentType, 'video/quicktime');
     assert.deepEqual(frameHashes(r.up.kept), frameHashes(r.original).slice(10, 30));
   } finally {
     r.close();

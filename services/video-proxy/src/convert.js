@@ -24,8 +24,8 @@ const HDR = ['smpte2084', 'arib-std-b67'];
 /** Why a clip cannot be converted yet (in Swedish, for the window), or '' when it can. */
 function unsupported(source, target) {
   if (target.video === 'copy') return '';
-  if (HDR.includes(source.colorTransfer)) return 'HDR-klipp kan inte konverteras än (färgerna skulle bli fel).';
-  if (Math.abs(source.rotation) === 90) return 'Stående klipp kan inte konverteras än.';
+  if (HDR.includes(source.colorTransfer)) return 'HDR-klipp kan inte transkoderas än (färgerna skulle bli fel).';
+  if (Math.abs(source.rotation) === 90) return 'Stående klipp kan inte transkoderas än.';
   return '';
 }
 
@@ -149,11 +149,4 @@ function convertArgs(input, output, source, { inFrame, outFrame, target }) {
   return args;
 }
 
-/** The file's new name: its extension changed to the container's. */
-function convertedName(name, container) {
-  const ext = CONTAINERS[container].ext;
-  const base = String(name).replace(/\.[^.]+$/, '');
-  return base + ext;
-}
-
-module.exports = { CONTAINERS, unsupported, videoFilters, encoderArgs, audioArgs, convertArgs, convertedName };
+module.exports = { CONTAINERS, unsupported, videoFilters, encoderArgs, audioArgs, convertArgs };

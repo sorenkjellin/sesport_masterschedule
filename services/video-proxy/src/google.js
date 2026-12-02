@@ -14,7 +14,7 @@ const DRIVE = 'https://www.googleapis.com/drive/v3/files/';
 const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files/';
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const STORAGE_UPLOAD = 'https://storage.googleapis.com/upload/storage/v1/b/';
-// Drive with write access: a trim uploads a new version of the clip. What the job may touch is still
+// Drive with write access: a trim or conversion saves a new clip next to the original. What the job may touch is still
 // decided by what is shared with its service account.
 const SCOPES = ['https://www.googleapis.com/auth/drive', 'https://www.googleapis.com/auth/devstorage.read_write',
   'https://www.googleapis.com/auth/spreadsheets'];
@@ -115,31 +115,33 @@ function googleApi(options = {}) {
   }
 
   /**
-   * Uploads body (a Blob, or a web ReadableStream of size bytes) as a new version of a Drive file,
-   * and sets properties on it (a value null removes one) in the same request, and metadata (e.g. a
-   * new name and mimeType) when given. Drive keeps the version before as an older version (Manage
-   * versions) for 30 days. Returns the file's fields.
+   * Uploads body (a Blob of size bytes) as a new file called name in the folder parent (a resumable
+   * upload, so it can be large), with a description. Returns its id and md5Checksum.
    */
-  async function uploadNewVersion(fileId, { body, size, contentType, properties, metadata, fields = 'id,md5Checksum,headRevisionId,size' }) {
-    const start = await call(DRIVE_UPLOAD + encodeURIComponent(fileId) + '?uploadType=resumable&supportsAllDrives=true&fields=' +
-      encodeURIComponent(fields), {
-      method: 'PATCH',
+  async function createFile({ parent, name, body, size, contentType, description }) {
+    const start = await call(DRIVE_UPLOAD.slice(0, -1) + '?uploadType=resumable&supportsAllDrives=true&fields=' + encodeURIComponent('id,name,md5Checksum'), {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': contentType,
         'X-Upload-Content-Length': String(size) },
-      body: JSON.stringify(Object.assign({}, metadata, { properties: properties || {} })),
+      body: JSON.stringify({ name, parents: [parent], mimeType: contentType, description: description || '' }),
     });
     const session = start.headers.get('location');
     if (!session) throw new Error('Drive gave no upload address');
-    const init = { method: 'PUT', headers: { 'Content-Length': String(size), 'Content-Type': contentType }, body };
-    if (typeof body.getReader === 'function') init.duplex = 'half'; // a stream
-    const res = await fetchFn(session, init);
-    if (!res.ok) throw new Error(`Uploading the new version failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+    const res = await fetchFn(session, { method: 'PUT', headers: { 'Content-Length': String(size), 'Content-Type': contentType }, body });
+    if (!res.ok) throw new Error(`Uploading "${name}" failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
     return res.json();
   }
 
-  /** An older version's content as a fetch response (body and content-length); throws with status 404 when it is gone. */
-  async function downloadRevision(fileId, revisionId) {
-    return call(DRIVE + encodeURIComponent(fileId) + '/revisions/' + encodeURIComponent(revisionId) + '?alt=media');
+  /** name, or name-2, name-3 … (before the extension): the first no file in folder parent has. */
+  async function freeName(parent, name) {
+    const m = /^(.*?)(\.[^.]+)?$/.exec(name);
+    for (let n = 1; n < 100; n++) {
+      const candidate = n === 1 ? name : `${m[1]}-${n}${m[2] || ''}`;
+      const q = `'${parent}' in parents and name = '${candidate.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' and trashed = false`;
+      const res = await call(DRIVE.slice(0, -1) + '?supportsAllDrives=true&includeItemsFromAllDrives=true&fields=files(id)&q=' + encodeURIComponent(q));
+      if (!((await res.json()).files || []).length) return candidate;
+    }
+    throw new Error(`the folder has ${name} and 98 more like it`);
   }
 
   /**
@@ -183,7 +185,7 @@ function googleApi(options = {}) {
     }
   }
 
-  return { token, uploadFile, writeJson, readJson, getFile, uploadNewVersion, downloadRevision, sheetRow };
+  return { token, uploadFile, writeJson, readJson, getFile, createFile, freeName, sheetRow };
 }
 
 /** 1 -> "A", 27 -> "AA" */

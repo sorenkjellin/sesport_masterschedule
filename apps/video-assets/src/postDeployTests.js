@@ -134,7 +134,7 @@ function runPostDeployTests() {
   });
 
   // Video → Visa vald video (player.js): the job that makes proxies and trims, which you start; its
-  // account reads the videos, uploads trimmed versions of them and writes to the bucket.
+  // account reads the videos, saves trimmed and converted clips next to them and writes to the bucket.
   check('Video proxy: Cloud Run job', function () {
     const bucket = optionalProperty_('PROXY_BUCKET', '');
     if (!bucket) return { warn: 'PROXY_BUCKET is not set, so Video → Visa vald video does not work (docs/video-proxy.md)' };
@@ -148,7 +148,7 @@ function runPostDeployTests() {
         'set BUCKET in services/video-proxy/job.env and run scripts/deploy-video-proxy.sh');
     }
     if (env.SPREADSHEET_ID !== ss.getId()) {
-      throw new Error(`job ${cfg.name} writes Ready to trim to spreadsheet ${env.SPREADSHEET_ID || '(none)'}, not this one ` +
+      throw new Error(`job ${cfg.name} writes Ready for edit to spreadsheet ${env.SPREADSHEET_ID || '(none)'}, not this one ` +
         `(${ss.getId()}); set SPREADSHEET_ID in services/video-proxy/job.env and run scripts/deploy-video-proxy.sh`);
     }
     const problems = [];
@@ -166,10 +166,10 @@ function runPostDeployTests() {
     } catch (e) { /* reported by "Drive: watched asset folder" */ }
     const unchecked = [];
     if (account) {
-      // Editor of this spreadsheet: the job writes Ready to trim in Video Inbox.
+      // Editor of this spreadsheet: the job writes Ready for edit in Video Inbox.
       try {
         if (driveRoleRank_(driveRoleOf_(ss.getId(), account)) < driveRoleRank_('writer')) {
-          problems.push(`this spreadsheet is not shared with ${account} as Editor (it writes Ready to trim)`);
+          problems.push(`this spreadsheet is not shared with ${account} as Editor (it writes Ready for edit)`);
         }
       } catch (e) {
         unchecked.push('sharing of this spreadsheet not checked');

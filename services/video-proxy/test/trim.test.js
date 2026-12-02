@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const trimLib = require('../src/trim');
-const { trim, undo, proxyObject } = require('../src/main');
+const { trim, proxyObject, madeName } = require('../src/main');
 const { googleApi } = require('../src/google');
 
 const has = (cmd, args) => { try { return execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'] }).toString(); } catch (e) { return null; } };
@@ -91,8 +91,8 @@ function fakeDrive(file) {
   })));
 }
 
-/** A Drive and bucket stand-in: files[id] = { name, md5Checksum, headRevisionId, properties }. */
-function fakeApi(files, dir) {
+/** A Drive and bucket stand-in: files[id] = { name, md5Checksum, parents }; taken: names already in the folder. */
+function fakeApi(files, dir, taken = []) {
   const writes = [];
   const uploads = [];
   const api = {
@@ -101,17 +101,19 @@ function fakeApi(files, dir) {
     writeJson: async (bucket, object, value) => { writes.push({ object, value }); },
     uploadFile: async (bucket, object) => { writes.push({ object }); },
     getFile: async (id) => JSON.parse(JSON.stringify(files[id])),
-    uploadNewVersion: async (id, { body, size, contentType, properties, metadata }) => {
-      const kept = path.join(dir, `uploaded-${uploads.length}${path.extname(files[id].name)}`);
+    freeName: async (parent, name) => {
+      let n = 1;
+      const m = /^(.*?)(\.[^.]+)?$/.exec(name);
+      while (taken.includes(n === 1 ? name : `${m[1]}-${n}${m[2] || ''}`)) n++;
+      return n === 1 ? name : `${m[1]}-${n}${m[2] || ''}`;
+    },
+    createFile: async ({ parent, name, body, size, contentType, description }) => {
+      const kept = path.join(dir, `uploaded-${uploads.length}${path.extname(name)}`);
       fs.writeFileSync(kept, Buffer.from(await new Response(body).arrayBuffer()));
       assert.equal(fs.statSync(kept).size, size, 'the size given is the size sent');
-      uploads.push({ id, kept, contentType, properties, metadata });
-      if (metadata) Object.assign(files[id], metadata);
-      files[id].properties = Object.assign({}, files[id].properties, properties);
-      Object.keys(files[id].properties).forEach((k) => { if (files[id].properties[k] === null) delete files[id].properties[k]; });
-      files[id].md5Checksum = 'new-md5-' + uploads.length;
-      files[id].headRevisionId = 'rev-' + (uploads.length + 1);
-      return { id, md5Checksum: files[id].md5Checksum, headRevisionId: files[id].headRevisionId };
+      const id = 'NEW' + (uploads.length + 1);
+      uploads.push({ id, parent, name, kept, contentType, description });
+      return { id, name, md5Checksum: 'new-md5-' + uploads.length };
     },
   };
   return api;
@@ -120,58 +122,47 @@ function fakeApi(files, dir) {
 const frameHashes = (file) => execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:v', '-f', 'framemd5', '-'])
   .toString().split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(',').pop().trim());
 
-test('end to end: a ProRes clip is trimmed to exactly its frames 20–69, and the new proxy is made', { skip: !FFMPEG && 'ffmpeg is not installed' }, async () => {
+test('end to end: a ProRes clip is trimmed into a new clip of exactly its frames 20–69, with its proxy; the original is untouched', { skip: !FFMPEG && 'ffmpeg is not installed' }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trim-e2e-'));
   const original = path.join(dir, 'clip.mov');
   execFileSync('ffmpeg', ['-hide_banner', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25:duration=4',
     '-f', 'lavfi', '-i', 'sine=d=4:r=48000', '-c:v', 'prores_ks', '-profile:v', '3', '-c:a', 'pcm_s24le',
     '-timecode', '10:00:00:00', original]);
+  const before = fs.readFileSync(original);
   const drive = await fakeDrive(original);
-  const files = { F: { id: 'F', name: 'Mål.mov', mimeType: 'video/quicktime', md5Checksum: 'm1', headRevisionId: 'rev-1',
-    properties: { 'sesport.duration': '4' } } };
-  const api = fakeApi(files, dir);
+  const files = { F: { id: 'F', name: 'Mål.mov', mimeType: 'video/quicktime', md5Checksum: 'm1', parents: ['INBOX'] } };
+  const api = fakeApi(files, dir, ['Mål-TRIM.mov']);
   try {
-    const trimReadies = [];
     const done = await trim({ fileId: 'F', bucket: 'b', object: 'trims/F', inFrame: 20, outFrame: 69, expectedMd5: 'm1', requestedBy: 'a@b' },
       { api, source: drive.url, tmpDir: dir, make: (o) => require('../src/proxy').makeProxy(Object.assign(o, { burnIn: DRAWTEXT })),
-        now: () => new Date('2026-11-30T12:00:00Z'), ready: async (id, text) => trimReadies.push(text) });
-    assert.deepEqual(trimReadies, ['Working on it...', 'Yes'], 'Ready to trim follows the trim and its new proxy');
-    assert.deepEqual(done, { state: 'done', action: 'trim', md5: 'new-md5-1', frames: 50, seconds: 2 });
+        now: () => new Date('2026-11-30T12:00:00Z') });
+    assert.deepEqual(done, { state: 'done', action: 'trim', id: 'NEW1', name: 'Mål-TRIM-2.mov', frames: 50, seconds: 2 });
     const up = api.uploads[0];
-    assert.deepEqual(frameHashes(up.kept), frameHashes(original).slice(20, 70), 'exactly frames 20–69, unchanged');
+    assert.equal(up.parent, 'INBOX', 'next to the original');
+    assert.equal(up.name, 'Mål-TRIM-2.mov', 'the folder had Mål-TRIM.mov already');
     assert.equal(up.contentType, 'video/quicktime');
-    assert.deepEqual(up.properties, { 'sesport.trimmedFrom': 'rev-1', 'sesport.trimmedFromMd5': 'm1', 'sesport.trimmedFromDuration': '4',
-      'sesport.trimmedAt': '2026-11-30T12:00:00.000Z', 'sesport.trimmedBy': 'a@b', 'sesport.trim': '20-69', 'sesport.duration': '2',
-      'sesport.trimmedFromName': null, 'sesport.converted': null });
-    assert.equal(up.metadata, undefined, 'the same name and type');
+    assert.equal(up.description, 'Mål.mov, trimmad till bild 20–69, av a@b 2026-11-30 12:00 UTC.');
+    assert.deepEqual(frameHashes(up.kept), frameHashes(original).slice(20, 70), 'exactly frames 20–69, unchanged');
+    assert.ok(fs.readFileSync(original).equals(before), 'the original is as it was');
     const tc = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', up.kept]).toString())
       .streams.find((s) => s.codec_type === 'video').tags.timecode;
     assert.equal(tc, '10:00:00:20');
     const objects = api.writes.map((w) => w.object + (w.value ? ' ' + w.value.state + (w.value.step ? '/' + w.value.step : '') : ''))
       .filter((o, i, all) => o !== all[i - 1]); // progress repeats a step
     assert.deepEqual(objects, ['trims/F.json working/trim', 'trims/F.json working/upload', 'trims/F.json working/proxy',
-      `${proxyObject('F', 'new-md5-1')}.mp4`, `${proxyObject('F', 'new-md5-1')}.json done`, 'trims/F.json done']);
+      `${proxyObject('NEW1', 'new-md5-1')}.mp4`, `${proxyObject('NEW1', 'new-md5-1')}.json done`, 'trims/F.json done']);
     assert.deepEqual(fs.readdirSync(dir).filter((f) => /^trim-/.test(f)), [], 'the local files are removed');
-
-    // Undo: the version before back, the trim's properties gone, the old length back.
-    const original1 = fs.readFileSync(original);
-    api.downloadRevision = async (id, rev) => {
-      assert.equal(rev, 'rev-1');
-      return new Response(original1, { headers: { 'content-length': String(original1.length), 'content-type': 'video/quicktime' } });
-    };
-    api.readJson = async (bucket, object) => (object === proxyObject('F', 'new-md5-2') + '.json' ? { state: 'done' } : null);
-    const readies = [];
-    const undone = await undo({ fileId: 'F', bucket: 'b', object: 'trims/F', expectedMd5: 'new-md5-1', runId: 'r2' },
-      { api, ready: async (id, text) => readies.push(text) });
-    assert.deepEqual(readies, ['Yes'], 'the original\'s proxy is there: ready at once');
-    assert.equal(api.writes[api.writes.length - 1].value.run, 'r2', 'the status names the run');
-    assert.deepEqual(undone, { state: 'done', action: 'undo', md5: 'new-md5-2' });
-    assert.ok(fs.readFileSync(api.uploads[1].kept).equals(original1), 'the original, byte for byte');
-    assert.deepEqual(files.F.properties, { 'sesport.duration': '4' });
   } finally {
     await drive.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the new clip\'s name says what was done, with the container\'s extension', () => {
+  assert.equal(madeName('Elitloppet_Prores.mov', { trimmed: true }, '.mov'), 'Elitloppet_Prores-TRIM.mov');
+  assert.equal(madeName('Elitloppet_Prores.mov', { converted: true }, '.mp4'), 'Elitloppet_Prores-TRANSCODE.mp4');
+  assert.equal(madeName('Elitloppet_Prores.mov', { trimmed: true, converted: true }, '.mp4'), 'Elitloppet_Prores-TRIM-TRANSCODE.mp4');
+  assert.equal(madeName('a.b.mxf', { trimmed: true }, '.mov'), 'a.b-TRIM.mov');
 });
 
 test('end to end: an H.264 clip at 29.97 is re-encoded to exactly the picked frames', { skip: !FFMPEG && 'ffmpeg is not installed' }, async () => {
@@ -180,7 +171,7 @@ test('end to end: an H.264 clip at 29.97 is re-encoded to exactly the picked fra
   execFileSync('ffmpeg', ['-hide_banner', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30000/1001:duration=4',
     '-f', 'lavfi', '-i', 'sine=d=4', '-c:v', 'libx264', '-profile:v', 'high', '-g', '60', '-c:a', 'aac', original]);
   const drive = await fakeDrive(original);
-  const files = { F: { id: 'F', name: 'clip.mp4', md5Checksum: 'm1', headRevisionId: 'rev-1', properties: {} } };
+  const files = { F: { id: 'F', name: 'clip.mp4', md5Checksum: 'm1', parents: ['P'] } };
   const api = fakeApi(files, dir);
   try {
     await trim({ fileId: 'F', bucket: 'b', object: 'trims/F', inFrame: 37, outFrame: 81, expectedMd5: 'm1' },
@@ -207,7 +198,7 @@ test('end to end: an H.264 clip at 29.97 is re-encoded to exactly the picked fra
 });
 
 test('a file changed since it was opened is not trimmed, and the reason is the status', async () => {
-  const api = fakeApi({ F: { id: 'F', name: 'a.mov', md5Checksum: 'other', properties: {} } }, os.tmpdir());
+  const api = fakeApi({ F: { id: 'F', name: 'a.mov', md5Checksum: 'other', parents: ['P'] } }, os.tmpdir());
   await assert.rejects(trim({ fileId: 'F', bucket: 'b', object: 'trims/F', inFrame: 0, outFrame: 9, expectedMd5: 'm1' },
     { api, relay: async () => { throw new Error('must not read the file'); } }), /har ändrats/);
   const last = api.writes[api.writes.length - 1].value;
@@ -216,18 +207,9 @@ test('a file changed since it was opened is not trimmed, and the reason is the s
   assert.equal(api.uploads.length, 0);
 });
 
-test('undo: nothing to undo, or the original is older than 30 days', async () => {
-  const none = fakeApi({ F: { id: 'F', name: 'a.mov', md5Checksum: 'm', properties: {} } }, os.tmpdir());
-  await assert.rejects(undo({ fileId: 'F', bucket: 'b', object: 'o', expectedMd5: 'm' }, { api: none }), /ingen trimning att ångra/);
-  const gone = fakeApi({ F: { id: 'F', name: 'a.mov', md5Checksum: 'm', properties: { 'sesport.trimmedFrom': 'rev-1' } } }, os.tmpdir());
-  gone.downloadRevision = async () => { const e = new Error('404'); e.status = 404; throw e; };
-  await assert.rejects(undo({ fileId: 'F', bucket: 'b', object: 'o', expectedMd5: 'm' }, { api: gone }), /sparas i 30 dagar/);
-  assert.equal(gone.uploads.length, 0);
-});
+// --- Saving a new clip in Drive ---------------------------------------------------------------
 
-// --- Uploading a new version to Drive -----------------------------------------------------------
-
-test('a new version: a resumable upload with the properties, then the content with its length (also streamed)', async () => {
+test('a new clip: a resumable upload into the folder with its name, then the content with its length; a free name found', async () => {
   const seen = [];
   const server = http.createServer((req, res) => {
     let body = [];
@@ -235,41 +217,39 @@ test('a new version: a resumable upload with the properties, then the content wi
     req.on('end', () => {
       body = Buffer.concat(body);
       seen.push({ method: req.method, url: req.url, headers: req.headers, body });
-      if (req.method === 'PATCH') {
+      if (req.method === 'POST') {
         res.writeHead(200, { location: `http://127.0.0.1:${server.address().port}/session/1` });
         res.end();
+      } else if (req.method === 'GET') {
+        const q = new URL(req.url, 'http://x').searchParams.get('q');
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ files: /name = 'a\\'b-TRIM\.mov'/.test(q) ? [{ id: 'x' }] : [] }));
       } else {
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ id: 'F', md5Checksum: 'abc' }));
+        res.end(JSON.stringify({ id: 'N', name: 'a.mov', md5Checksum: 'abc' }));
       }
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  // Send the Drive URLs to the local server.
   const fetchFn = (url, init) => fetch(String(url).replace('https://www.googleapis.com', base), init);
   const api = googleApi({ token: async () => 'tok', fetch: fetchFn });
   try {
-    const stream = new Response('hello world').body; // a web stream, as when undoing
-    const r = await api.uploadNewVersion('F', { body: stream, size: 11, contentType: 'video/quicktime', properties: { 'sesport.trim': null } });
-    assert.deepEqual(r, { id: 'F', md5Checksum: 'abc' });
-    assert.equal(seen[0].method, 'PATCH');
-    assert.match(seen[0].url, /^\/upload\/drive\/v3\/files\/F\?uploadType=resumable&supportsAllDrives=true&fields=/);
-    assert.equal(seen[0].headers.authorization, 'Bearer tok');
-    assert.equal(seen[0].headers['x-upload-content-length'], '11');
-    assert.deepEqual(JSON.parse(seen[0].body), { properties: { 'sesport.trim': null } });
-    assert.equal(seen[1].method, 'PUT');
-    assert.equal(seen[1].headers['content-length'], '11', 'with its length, not chunked');
-    assert.equal(seen[1].body.toString(), 'hello world');
+    assert.equal(await api.freeName('P', "a'b-TRIM.mov"), "a'b-TRIM-2.mov", 'the first name is taken');
+    assert.match(seen[0].url, /^\/drive\/v3\/files\?supportsAllDrives=true/, 'the list, not files/');
+    const r = await api.createFile({ parent: 'P', name: 'a.mov', body: new Blob(['hello world']), size: 11, contentType: 'video/quicktime',
+      description: 'd' });
+    assert.deepEqual(r, { id: 'N', name: 'a.mov', md5Checksum: 'abc' });
+    const [start, put] = seen.slice(2);
+    assert.equal(start.method, 'POST');
+    assert.match(start.url, /^\/upload\/drive\/v3\/files\?uploadType=resumable&supportsAllDrives=true&fields=/);
+    assert.equal(start.headers.authorization, 'Bearer tok');
+    assert.equal(start.headers['x-upload-content-length'], '11');
+    assert.deepEqual(JSON.parse(start.body), { name: 'a.mov', parents: ['P'], mimeType: 'video/quicktime', description: 'd' });
+    assert.equal(put.method, 'PUT');
+    assert.equal(put.headers['content-length'], '11');
+    assert.equal(put.body.toString(), 'hello world');
   } finally {
     await new Promise((r) => server.close(r));
   }
-});
-
-test('Ready to trim: a failed trim leaves it empty, for the next rebuild to sort out', async () => {
-  const api = fakeApi({ F: { id: 'F', name: 'a.mov', md5Checksum: 'other', properties: {} } }, os.tmpdir());
-  const readies = [];
-  await assert.rejects(trim({ fileId: 'F', bucket: 'b', object: 'trims/F', inFrame: 0, outFrame: 9, expectedMd5: 'm1' },
-    { api, ready: async (id, text) => readies.push(text) }));
-  assert.deepEqual(readies, ['']);
 });

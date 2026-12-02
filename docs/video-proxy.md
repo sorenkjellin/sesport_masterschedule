@@ -1,18 +1,18 @@
-# Viewing and trimming videos in the inbox (Inkorg → Visa och trimma vald video)
+# Viewing and editing clips in the inbox (Inkorg → Visa och ändra valt klipp)
 
-Select a row in **Video Inbox** and choose **Inkorg → Visa och trimma vald video**. A window plays
+Select a row in **Video Inbox** and choose **Inkorg → Visa och ändra valt klipp**. A window plays
 the clip frame by frame, with its timecode, frame number and length. Set in and out points to see
-the new length, and **Spara trim** to cut the clip. **Ångra trim** puts it back as it was, while the
-clip is in the inbox. These are phases 1–3 of view-and-trim (docs/video-trim-plan.md).
+the new length. **Spara** and **Transkodera och Spara…** save a **new clip** next to the original, which
+is left as it is. These are phases 1–3 of view-and-trim (docs/video-trim-plan.md).
 
 **Only in the inbox.** Clips are trimmed before they go to production. Video Assets has no player:
 Drive's own player is enough there.
 - **Every video in Video Inbox gets its proxy in advance**, so it is ready when opened. Making the
   proxy of a one-hour ProRes clip can take as long as the clip itself (Drive gives the job about
   60 MB/s).
-- **Ready to trim** (column Q) says how far it has come, as Probe status does for the probe:
+- **Ready for edit** (column Q) says how far it has come, as Probe status does for the probe:
   - "Waiting to start job..." when the Asset Manager has started the job;
-  - "Working on it..." once the job is at it, and also while the clip is being trimmed;
+  - "Working on it..." once the job is at it;
   - "Yes" when the proxy is there;
   - "Error: …" when it failed.
 
@@ -20,9 +20,6 @@ Drive's own player is enough there.
   cell is empty gets its proxy when the tab is rebuilt (the watcher, or Inkorg → Uppdatera
   inkorgarna), so **clearing the cell tries again**.
 - **When a video leaves the inbox** (the Action column), its proxies are deleted from the bucket.
-  When it goes to production, its **older versions in Drive are deleted** too, together with the
-  trim's properties. So production gets one version, and a trim can no longer be undone. A video
-  deleted from the inbox keeps its versions in the trash.
 
 ## Setting in and out points
 
@@ -46,25 +43,29 @@ The second row of buttons marks the part of the clip to keep.
   - The rules are the Video Profiles tab's Min duration and Max duration, in whole seconds, as the
     sheet validates. So the untrimmed clip gets the same answer as in Video Inbox.
 
-## Saving the trim
+## Spara: the part between the points as a new clip
 
-**Spara trim…** asks first. It shows the part kept and its length, and warns when the new length
-passes no profile.
+**Spara…** asks first. It shows the part kept, its length and the new clip's name, and warns
+when the new length passes no profile.
 
-Then the window shows how far the job has come ("Trimmar klippet… 40 %", "Sparar det trimmade
-klippet i Drive…", "Gör en förhandsvisning…"), and finally the trimmed clip, with a line saying it is
-trimmed.
+Then the window shows how far the job has come ("Klipper ut delen… 40 %", "Sparar det nya klippet i
+Drive…", "Gör en förhandsvisning…"). The window can be closed meanwhile: the job goes on. When it is
+done, the window shows the original again, with **Visa det nya klippet**.
 
-**What happens to the file**
-- The trimmed clip is uploaded as a **new version of the same Drive file**. Its ID, name, folder,
-  links and row stay the same.
-- **The original stays as the older version** (Drive's Manage versions) until the clip is moved
-  to production, or at most 30 days, when Drive deletes it.
-- The file remembers its trim, as Drive properties:
-  - `sesport.trimmedFrom`: the older version's revision;
-  - `sesport.trimmedAt`, `sesport.trimmedBy` and `sesport.trim` (the frames kept).
-- Afterwards the clip is probed again into its Video Inbox row, so its results match the new clip,
-  and validated again.
+**What happens**
+- **The original is left as it is.** The trimmed clip is a **new file** in the same folder, named
+  after it: `Elitloppet.mov` → `Elitloppet-TRIM.mov`. A conversion adds `-TRANSCODE`, both
+  `-TRIM-TRANSCODE`, and the extension follows the container (`Elitloppet-TRIM-TRANSCODE.mp4`).
+  When the folder has that name already, `-2`, `-3` … is added.
+- **The new clip is an upload like any other.** The watcher lists it in Video Inbox within a minute,
+  mails about it and probes it, and it is validated. Its proxy is made by the job, so it opens at once.
+- **Whoever started it gets a mail** ("Nytt klipp klart: …", with links to Video Inbox and the clip)
+  once it is done, or one saying why it failed, so nobody has to wait for it. The watcher sends it
+  (within a minute), as the account that runs the watcher; the jobs being waited for are kept in the
+  Script Property NEW_CLIP_JOBS. The usual new-asset mail goes to WATCH_RECIPIENTS as well.
+- Its Drive description says where it came from: "Elitloppet.mov, trimmad till bild 20–69, av …".
+- **Deleting what is no longer needed** (the original, or a cut that was not right) is up to the
+  people using the inbox: Delete in the Action column.
 
 **How it is cut**
 - **ProRes and other formats where every frame stands alone** (DNxHD/HR, …) are cut without
@@ -76,34 +77,25 @@ trimmed.
 - **PCM audio** (as in ProRes clips) is written again, exact to the sample and lossless. Other audio
   is copied, exact to about 20 ms.
 - **The container stays the same, except MXF.** Only .mov, .mp4 and .mxf can be trimmed. Nothing
-  writes MXF (Drive cannot play it): a trimmed MXF becomes a .mov, and the file is renamed
-  (`clip.mxf` → `clip.mov`; undo puts the name back). The start timecode moves with the in point.
-- **At most 24 GB.** The trimmed clip is held in the job's memory before it is uploaded, so the
-  window refuses a trim whose result would be larger than that.
+  writes MXF (Drive cannot play it): a trimmed MXF becomes a .mov. The start timecode moves with
+  the in point.
+- **At most 24 GB.** The new clip is held in the job's memory before it is uploaded, so the window
+  refuses a trim whose result would be larger than that.
 
 **Safety**
-- Nothing is changed if the clip was changed since the window was opened, or while it was being
-  trimmed.
-- A clip cannot be trimmed twice at once. Someone who opens it during a trim sees the trim's
+- Nothing is saved if the clip was changed since the window was opened.
+- Only one new clip at a time is made from a clip. Someone who opens it meanwhile sees the job's
   progress.
 
-## Undoing a trim
+## Transkodera och Spara: a new clip that fits a profile
 
-**Ångra trim…** appears on a trimmed clip. It asks first, then puts the version before the last
-trim back as the newest version. The trimmed one stays as an older version. Once Drive has deleted
-the original (after 30 days), the window says so; once the clip has left the inbox, there is
-nothing to undo. Undo goes back one trim: after two
-trims, it brings back the clip as it was after the first.
-
-## Converting a clip to fit a profile
-
-**Konvertera…** lists the profiles in Video Profiles. For each one it either says what the clip
+**Transkodera och Spara…** lists the profiles in Video Profiles. For each one it either says what the clip
 would become, or why it cannot (docs/video-convert-plan.md has the details):
 
 - **What can change:**
   - the codec (ProRes 422 HQ, 422, 422 LT, 4444, H.264 High or Main, H.265 Main or Main 10, picked from
     the profile's Codec rule, its bit depth and Mbit);
-  - the container (ProRes → .mov; H.264 and H.265 stay .mp4 when the clip is one; MXF → .mov);
+  - the container (H.264 and H.265 → .mp4; ProRes → .mov; MXF → .mov);
   - the size (only to the same aspect ratio);
   - interlaced → progressive, or progressive flagged as interlaced;
   - the audio layout: the clip's first two channels become the stereo pair, the rest silent.
@@ -114,9 +106,8 @@ would become, or why it cannot (docs/video-convert-plan.md has the details):
 - **The picture is copied when it can be.** When only the audio or container changes, the video
   is not re-encoded. **Byt till .mov** (on an MXF) only rewraps it.
 - **In and out points apply too:** the clip is trimmed and converted in one go.
-- **Saving and undoing work as for a trim:** a new version of the same file, renamed when the
-  container changes, then probed and validated again. **Ångra konvertering…** puts the original
-  back, name and all.
+- **Saving works as for a trim:** a new clip next to the original (`…-TRANSCODE.mp4`, or
+  `…-TRIM-TRANSCODE.mov` with in and out points), which comes into Video Inbox as a new upload.
 - **Size and time:** the list shows an estimate. Over 24 GB, or over 150 minutes of work, it is
   refused: trim the clip, or pick a profile with a lower bitrate.
 
@@ -159,10 +150,10 @@ trigger, who must be allowed to delete objects in the bucket; the project's owne
 - **The key's secret** is kept in the Script Properties. It is never in code, in the repo, in the
   sheet or in a chat.
 - **Starting the job** is done by the person who opens a clip that has no proxy yet, or who saves
-  or undoes a trim. They need the role "Cloud Run Jobs Executor With Overrides" on the job, as for
+  a trim or conversion. They need the role "Cloud Run Jobs Executor With Overrides" on the job, as for
   the probe job.
-- **The job's own account**, `video-proxy`, reads the clips, uploads trimmed versions and writes to
-  the bucket. It is the only one that changes files.
+- **The job's own account**, `video-proxy`, reads the clips, saves the new clips next to them and
+  writes to the bucket. It never changes an existing clip.
 
 ## One-time setup
 
@@ -187,8 +178,8 @@ All in the Cloud project of the DMC and probe jobs (DMC_GCP_PROJECT), in the com
 
    In Drive, share **the Video folder** (VIDEO_FOLDER_ID) and **Inbox/Video** with
    `video-proxy@PROJECT.iam.gserviceaccount.com` as **Editor** (Contributor in a shared drive),
-   so that trims can upload new versions. Share **the Asset Manager spreadsheet** with it as
-   **Editor** too: the job writes Ready to trim.
+   so that it can save new clips in the inbox. Share **the Asset Manager spreadsheet** with it as
+   **Editor** too: the job writes Ready for edit.
 
 3. **The account the links are signed with, and its key.** Let it read the bucket, and nothing else:
 

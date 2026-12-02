@@ -73,9 +73,14 @@ DMC is staffed.
       goes, and the file is in the shared drive's trash (restorable for 30 days).
 - [ ] ⏸ **26. The old test file.** Ask DMC to delete "TEST ONLY - FAKE COMMERCIAL - TEST.mp4".
 
-## Inkorg → Visa och trimma vald video
+## Inkorg → Visa och ändra valt klipp
 
-Set it up first (docs/video-proxy.md).
+Set it up first (docs/video-proxy.md). After the deploy that renamed things (2026-12-02), choose
+Inkorg → Uppdatera inkorgarna once: column Q becomes "Ready for edit".
+
+- [ ] **29b. The new names.** *Expect:* the menu says "Visa och ändra valt klipp", column Q "Ready for
+      edit" (with Yes where the clips had it), and the window's buttons "Spara…" then "Transkodera
+      och Spara…".
 
 - [ ] **30. Outside Video Inbox** (Video Assets too), or on the header row. *Expect:* "Välj ett
       klipp i fliken Video Inbox."
@@ -116,62 +121,68 @@ Set it up first (docs/video-proxy.md).
       "Längden … godkänns för: …" while it fits, red "För lång …" naming the longest allowed when it
       does not; the untrimmed clip agrees with the sheet's validation.
 
-### Saving and undoing a trim
+### Spara: a new clip
 
-Use clips you can spare.
+The original is never changed: each save makes a new clip next to it ("…-TRIM.mov").
 
-- [ ] **44. Spara trim… without points.** *Expect:* greyed out; with an in or out point set, it
+- [ ] **44. Spara… without points.** *Expect:* greyed out; with an in or out point set, it
       can be clicked.
 - [ ] **45. Trim a ProRes clip.** *Expect:*
-      - a question naming the part kept and its length;
-      - then "Trimmar klippet…", "Sparar…", "Gör en förhandsvisning…";
-      - then the trimmed clip, whose first frame is the old in point (the burnt-in timecode
-        restarts at 00:00:00:00, and the picture matches), with a green line saying it is trimmed.
-- [ ] **46. In Drive** (Manage versions). *Expect:* two versions, the older one the original; the
-      file's ID, name and folder unchanged.
-- [ ] **47. In the sheet.** *Expect:* the clip's Video Inbox row is probed again ("Queued …"), with
-      the new Duration, and validated.
-- [ ] **48. Trim an H.264 MP4.** *Expect:* the same, and it plays everywhere it played before.
-- [ ] **50. Ångra trim…** *Expect:* a question, then the original back (its length and picture), and
-      Drive has three versions.
-- [ ] **51. Changed meanwhile.** Open a clip, upload a new version of it in Drive, then Spara trim.
-      *Expect:* "Klippet har ändrats sedan fönstret öppnades", and nothing changed.
-- [ ] **52. Close the window during a trim, and open the clip again.** *Expect:* the window shows the
-      trim's progress, then the trimmed clip.
-- [ ] 👥 **53. A colleague trims a clip.** *Expect:* it works; Ångra trim names who trimmed it.
+      - a question naming the part kept, its length and the new name ("…-TRIM.mov"), then
+        "Originalklippet lämnas orört och ett nytt klipp, ungefär … kommer att läggas till. Det kommer
+        att ta … och du får ett mail när det är klart …" (note the estimate and the real time);
+      - then "Klipper ut delen…", "Sparar det nya klippet…", "Gör en förhandsvisning…";
+      - then the original again, with "Sparat som …-TRIM.mov" and **Visa det nya klippet**.
+- [ ] **46. Visa det nya klippet.** *Expect:* it plays at once; its first frame is the old in point
+      (the burnt-in timecode restarts at 00:00:00:00, and the picture matches); its name is on the
+      information line.
+- [ ] **47. In the inbox.** *Expect:* within a minute the new clip has its own Video Inbox row, the
+      new-asset mail names it, it is probed (with the new Duration) and validated, and Ready to
+      trim says Yes. The original's row is as before. In Drive, the new clip's description says
+      where it came from.
+- [ ] **48. Trim an H.264 MP4.** *Expect:* the same ("…-TRIM.mp4"), and it plays in Drive.
+- [ ] **50. The same cut twice.** *Expect:* the second is "…-TRIM-2.mov".
+- [ ] **51. Changed meanwhile.** Open a clip, upload a new version of it in Drive, then Spara.
+      *Expect:* "Klippet har ändrats sedan fönstret öppnades", and no new clip.
+- [ ] **52. Close the window during a trim.** *Expect:* the new clip still arrives in Video Inbox;
+      opening the original meanwhile shows the job's progress.
+- [ ] **52b. The mail to whoever started it.** *Expect:* within a minute of the job finishing, a mail
+      "Nytt klipp klart: …-TRIM.mov" to you, with working links to Video Inbox and the clip. A job
+      that fails (e.g. an HDR clip to an H.264 profile) gives "Det nya klippet blev inte klart: …"
+      with the reason.
+- [ ] 👥 **53. A colleague saves a new clip.** *Expect:* it works; the new clip's description names
+      them, and they (not you) get the "Nytt klipp klart" mail.
 
 ### Proxies in advance, and leaving the inbox
 
-- [ ] **54. A new video in Inbox/Video.** *Expect:* Ready to trim says "Waiting to start job...",
+- [ ] **54. A new video in Inbox/Video.** *Expect:* Ready for edit says "Waiting to start job...",
       then "Working on it...", then "Yes"; once it says Yes, the window opens it at once.
 - [ ] **54b. Videos already in the inbox.** Inkorg → Uppdatera inkorgarna. *Expect:* each gets "Yes"
       (proxy there) or starts as above. Clear one cell and refresh: it is looked at again.
-- [ ] **54c. Trim a clip.** *Expect:* its Ready to trim says "Working on it...", then "Yes".
-- [ ] **55. Move a trimmed clip to production.** *Expect:* in Drive (Manage versions) it has one
-      version; it no longer has a proxy (the bucket's `proxies/<its ID>-…` are gone).
+- [ ] **55. Move a clip to production.** *Expect:* it no longer has a proxy (the bucket's
+      `proxies/<its ID>-…` are gone).
 - [ ] **56. Delete a clip from the inbox.** *Expect:* its proxies are gone; the file is in the trash.
 
-### Konvertera… (phase 1: codec, container, size, audio)
+### Transkodera och Spara… (phase 1: codec, container, size, audio)
 
 Use clips you can spare, and at least one profile the clip fails only on codec or audio.
 
-- [ ] **57. The list.** Open a clip no profile approves, and Konvertera…. *Expect:* every profile,
+- [x] **57. The list.** Open a clip no profile approves, and Transkodera och Spara…. *Expect:* every profile,
       the possible ones first, each with what changes, a size and a time; the rest with a reason
       (e.g. "Bildfrekvensen 30 kan inte ändras än"); a profile that approves it: "Godkänns redan".
-- [ ] **58. H.264 .mp4 → a ProRes profile.** *Expect:* "Konverterar klippet… n %", "Sparar…", the
-      clip back, renamed to .mov (window notice and Video Inbox's Name); then probed again and
-      "Approved for:" that profile. Note the estimated and the real time.
-- [ ] **59. In Drive.** *Expect:* it plays in Drive's player; Manage versions has the original;
-      the file's ID and folder are unchanged.
-- [ ] **60. Ångra konvertering…** *Expect:* the original back, with its old name and type (.mp4).
+- [ ] **58. H.264 .mp4 → a ProRes profile.** *Expect:* "Transkoderar… n %", "Sparar…", then
+      the original again with "Sparat som …-TRANSCODE.mov"; within a minute the new clip in Video
+      Inbox, probed and "Approved for:" that profile. Note the estimated and the real time.
+- [ ] **59. ProRes .mov → an H.264 profile.** *Expect:* "…-TRANSCODE.mp4", which plays in Drive.
+      Close the window while it converts: the new clip still arrives.
 - [ ] **61. Audio only** (a ProRes clip with stereo, to a profile wanting 8 × mono). *Expect:*
       ProRes unchanged ("…, .mov" without "→"), 8 mono tracks: 1 and 2 the stereo pair, the rest
       silent.
-- [ ] **62. An MXF.** Byt till .mov. *Expect:* quick (no re-encoding), the clip is now a .mov that
-      plays in Drive, and is probed with the same results.
-- [ ] **63. Trim an MXF.** *Expect:* the trimmed clip is a .mov (renamed).
-- [ ] **64. With in and out points set.** *Expect:* the list and the question say only that part is
-      kept; the result is trimmed and converted.
+- [ ] **62. An MXF.** Byt till .mov. *Expect:* quick (no re-encoding), "…-TRANSCODE.mov" that plays
+      in Drive, probed with the same results as the MXF.
+- [ ] **63. Trim an MXF.** *Expect:* "…-TRIM.mov".
+- [ ] **64. With in and out points set.** *Expect:* the list and the question say only that part
+      comes along; the result is "…-TRIM-TRANSCODE…", trimmed and converted.
 - [ ] **65. A heavily compressed clip** (a few Mbit/s). *Expect:* refused or warned about.
 - [ ] **66. Too big** (a long clip to ProRes 422 HQ). *Expect:* refused, naming the size, until
       it is trimmed.

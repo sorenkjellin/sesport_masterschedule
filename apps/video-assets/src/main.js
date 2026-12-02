@@ -14,7 +14,7 @@
 //   IMAGES_FOLDER_ID   ID of the Drive "Images" folder, whose subfolders images are moved to
 //   DMC_GCP_PROJECT, DMC_REGION, DMC_JOB                   see dmcTransfer.js
 //   PROBE_JOB                                              see mediaProbe.js
-//   PROXY_BUCKET, PROXY_KEY_ID, PROXY_KEY_SECRET, PROXY_JOB  see player.js (Inkorg → Visa och trimma vald video)
+//   PROXY_BUCKET, PROXY_KEY_ID, PROXY_KEY_SECRET, PROXY_JOB  see player.js (Inkorg → Visa och ändra valt klipp)
 //   WATCH_FOLDER_ID, WATCH_RECIPIENTS, WATCH_SUBJECT_PREFIX, WATCH_RUN_AS   see assetWatcher.js
 
 const TIME_ZONE = 'Europe/Stockholm';
@@ -29,7 +29,7 @@ function onOpen() {
     .addItem('Uppdatera inkorgarna', 'refreshInboxLists')
     .addItem('Validera videor', 'validateVideoInbox')
     .addSeparator()
-    .addItem('Visa och trimma vald video', 'showSelectedVideo')
+    .addItem('Visa och ändra valt klipp', 'showSelectedVideo')
     .addToUi();
 }
 

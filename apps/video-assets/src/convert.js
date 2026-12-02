@@ -1,11 +1,12 @@
-// Konvertera… in Inkorg → Visa och trimma vald video: converts a clip so that a profile in Video
+// Transkodera och Spara… in Inkorg → Visa och ändra valt klipp: converts a clip so that a profile in Video
 // Profiles approves it: another codec, container, size, scan or audio layout, at the same frame
 // rate (phase 1 of docs/video-convert-plan.md). For each profile, a concrete target is picked from
 // the clip's probe results (stored on the file) and the profile's rules (conversionPlan_); the
 // window lists them, and the video-proxy job converts the clip as it trims one (with the in and
-// out points, if set), saving it as a new version of the same Drive file, which can be undone.
+// out points, if set), into a new clip next to the original ("…-TRANSCODE.mp4", "…-TRIM-TRANSCODE.mov").
 //
-// Nothing writes MXF: an MXF can also just be rewrapped as a .mov ("Byt till .mov").
+// Nothing writes MXF: an MXF can also just be rewrapped as a .mov ("Byt till .mov"). H.264 and
+// H.265 are written as .mp4, ProRes as .mov.
 
 // What the job can write, in the order a codec is picked when the clip's own is not allowed.
 // mbit: ProRes's rate at 1920×1080 and 29.97 frames a second (Apple's figures; it grows with the
@@ -242,14 +243,17 @@ function conversionPlan_(clip, profiles, p, sizeBytes) {
     }
   }
 
-  // The container: H.264 and H.265 stay .mp4 when the clip is one; everything else is .mov.
+  // The container: H.264 and H.265 are written as .mp4; everything else as .mov. Copied video
+  // keeps an .mp4, and anything else (MXF too) goes in a .mov.
   const family = video === 'copy' ? codecFamily_(clip.codec) : video.codec;
-  const container = (family === 'h264' || family === 'hevc') && (clip.ext === '.mp4' || clip.ext === '.m4v') ? 'mp4' : 'mov';
+  const container = video === 'copy'
+    ? ((family === 'h264' || family === 'hevc') && (clip.ext === '.mp4' || clip.ext === '.m4v') ? 'mp4' : 'mov')
+    : (family === 'h264' || family === 'hevc' ? 'mp4' : 'mov');
   const ext = container === 'mp4' && clip.ext === '.m4v' ? '.m4v' : '.' + container;
   if (ext !== clip.ext) changes.push(`${clip.ext || '(ingen)'} → ${ext}`);
 
   if (video === 'copy' && !audio && ext === clip.ext) {
-    return no(allows('duration', clip.seconds) ? 'Klippet godkänns redan.' : 'Bara längden stämmer inte: trimma klippet.');
+    return no(allows('duration', clip.seconds) ? 'Klippet godkänns redan.' : 'Bara längden stämmer inte: sätt in- och ut-punkter och Spara.');
   }
 
   // How big and how long, for the whole clip.
@@ -301,7 +305,7 @@ function conversionOptions_(file) {
   return { probed: true, options: options };
 }
 
-/** Called by the window (Konvertera…): what the clip can be converted to. */
+/** Called by the window (Transkodera och Spara…): what the clip can be transcoded to. */
 function conversionOptions(fileId) {
   const file = Drive.Files.get(fileId, { supportsAllDrives: true, fields: 'id,name,mimeType,size,properties' });
   return conversionOptions_(file);
@@ -326,12 +330,13 @@ function saveConversion(fileId, key, inFrame, outFrame, md5) {
   if (!(first >= 0) || !(last >= first) || last >= frames) throw new Error(`In- och ut-punkten stämmer inte (${inFrame}–${outFrame}).`);
   const part = (last - first + 1) / frames;
   if (option.gb * part * 1e9 > TRIM_MAX_BYTES) {
-    throw new Error(`Det konverterade klippet blir ungefär ${Math.round(option.gb * part)} GB, och här går det upp till ` +
-      `${Math.round(TRIM_MAX_BYTES / 1e9)} GB. Trimma det, eller välj en profil med lägre bithastighet.`);
+    throw new Error(`Det transkodade klippet blir ungefär ${Math.round(option.gb * part)} GB, och här går det upp till ` +
+      `${Math.round(TRIM_MAX_BYTES / 1e9)} GB. Sätt in- och ut-punkter, eller välj en profil med lägre bithastighet.`);
   }
   if (option.minutes * part > CONVERT_MAX_MINUTES) {
-    throw new Error(`Konverteringen skulle ta ungefär ${Math.round(option.minutes * part)} minuter, och jobbet får ta högst ` +
-      `${CONVERT_MAX_MINUTES} minuter. Trimma klippet först.`);
+    throw new Error(`Transkodningen skulle ta ungefär ${Math.round(option.minutes * part)} minuter, och jobbet får ta högst ` +
+      `${CONVERT_MAX_MINUTES} minuter. Sätt in- och ut-punkter för en kortare del.`);
   }
-  return startTrimJob_(cfg, file, { MODE: 'trim', IN_FRAME: String(first), OUT_FRAME: String(last), TARGET: JSON.stringify(option.target) });
+  return startTrimJob_(cfg, file, { MODE: 'trim', IN_FRAME: String(first), OUT_FRAME: String(last),
+    TRIMMED: first > 0 || last < frames - 1 ? '1' : '0', TARGET: JSON.stringify(option.target) });
 }

@@ -592,7 +592,7 @@ test('a new file in Inbox/Video lists all of Inbox/Video in "Video Inbox", sorte
   gas.checkForNewAssets();
   assert.equal(gas.fakes.mail.length, 1, 'the mail still goes out');
   const rows = tab('Video Inbox');
-  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready to trim']);
+  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready for edit']);
   assert.deepEqual(rows.slice(1).map((r) => [r[0], r[1], r[5]]), [
     ['v1', 'a.mp4', 2 / 86400], // Drive's 2000 ms, as a Sheets duration (until probed)
     ['v2', 'b.mov', 2 / 86400],
@@ -753,7 +753,7 @@ test('probe results stay with their video when the tab is rebuilt, and probed vi
   ] });
   gas.refreshInboxLists();
   const rows = tab('Video Inbox');
-  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready to trim']);
+  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready for edit']);
   assert.deepEqual(rows[2].slice(0, 1).concat(rows[2].slice(6)),
     ['v9', '25', 1920, 1080, 'ProRes 422 HQ', '', 'Interlaced TFF', 10, 'No', '8 × mono (8 ch)', 'Probed 2026-11-21 17:02', ''],
     'z.mov moved down a row with its results, each under its header; no Mbit until probed again');
@@ -1470,7 +1470,7 @@ test('runPostDeployTests: the proxy checks fail on a wrong key, another bucket, 
 
   const noSheet = liveProject({ sharing: Object.assign({}, SHARED, { 'spreadsheet-id': [...sharedWith('writer'), ...sharedWith('writer', PROBE_SA)] }) });
   assert.throws(() => noSheet.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);
-  assert.ok(noSheet.fakes.logs.some((l) => l.includes(`this spreadsheet is not shared with ${PROXY_SA} as Editor (it writes Ready to trim)`)));
+  assert.ok(noSheet.fakes.logs.some((l) => l.includes(`this spreadsheet is not shared with ${PROXY_SA} as Editor (it writes Ready for edit)`)));
 
   const viewer = liveProject({ sharing: Object.assign({}, SHARED, { INBOXVIDEO: [...sharedWith('writer', PROBE_SA), ...sharedWith('reader', PROXY_SA)] }) });
   assert.throws(() => viewer.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);

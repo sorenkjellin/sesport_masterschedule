@@ -5,23 +5,25 @@ Status: phase 1 built (apps/video-assets/src/convert.js, services/video-proxy/sr
 A clip in Video Inbox that no profile approves can be converted so that one does: a different
 codec, container, size or audio layout, and later a different frame rate. It builds on the trim
 (docs/video-trim-plan.md, docs/video-proxy.md): the same window, the same Cloud Run job, the same
-way of saving (a new version of the same Drive file) and undoing (the version before, kept by
-Drive for 30 days, or until the clip leaves the inbox).
+way of saving: a **new clip** next to the original, which is left as it is.
 
 ## Decisions
 
+- **The original is kept; the result is a new clip.** `Elitloppet.mov` gives
+  `Elitloppet-TRANSCODE.mp4`, or `Elitloppet-TRIM-TRANSCODE.mp4` with in and out points
+  (`-2`, `-3` … when the name is taken). It comes into Video Inbox as a new upload: listed, mailed
+  about, probed and validated. Deleting what is no longer needed is left to the people using the
+  inbox. (Decided 2026-12-02, replacing new versions of the same file with undo.)
 - **No MXF out.** Nothing writes MXF any more: Drive cannot play it. MXF is still read (probed,
-  trimmed, converted, sent to playout), but a trimmed or converted MXF becomes a .mov (`clip.mxf`
-  → `clip.mov`, the same Drive file, renamed). Undo puts the name back.
+  trimmed, converted, sent to playout), but a trimmed or converted MXF becomes a .mov.
 - **The target comes from the profile.** Video Profiles says what is *allowed* ("ProRes 422*",
   "8/10", Min/Max Mbit). The Asset Manager picks one concrete target per rule and shows it before
   anything starts. No new columns in Video Profiles.
-- **The container follows the codec:** ProRes and anything else → .mov. H.264 and H.265 stay .mp4
-  when the clip is an .mp4, else .mov.
+- **The container follows the codec:** H.264 and H.265 → .mp4; ProRes and anything else → .mov.
+  (Copied video keeps an .mp4; MXF → .mov.)
 - **One pass.** In and out points set when converting are applied in the same job: the clip is
   encoded once.
-- **Converting is a trim's sibling.** It uses the trim's status object, its "Ready to trim" updates,
-  its reprobe and revalidation afterwards, and its undo.
+- **Converting is a trim's sibling.** It uses the trim's job, status object and progress in the window.
 
 ## How a target is picked
 
@@ -65,15 +67,15 @@ The limits are constants, tuned on real clips.
 
 ## The window
 
-In Inkorg → Visa och trimma vald video, next to Spara trim:
+In Inkorg → Visa och ändra valt klipp, next to Spara:
 
-- **Konvertera…** opens a list of the profiles. Each one either shows what would change
+- **Transkodera och Spara…** opens a list of the profiles. Each one either shows what would change
   ("H.264 High → ProRes 422 HQ · .mp4 → .mov · ljud stereo → 8 × mono"), an estimate of size and
   time, and any warning; or why it cannot be offered ("bildfrekvensen 30 → 50 kommer i fas 2").
 - Picking one asks for confirmation (and says when the in and out points are applied too), then
-  shows the progress as for a trim: "Konverterar… n %", "Sparar…", "Gör en förhandsvisning…".
-- Afterwards the clip is probed and validated again, and "Ångra konvertering…" puts the original
-  back (name and all).
+  shows the progress as for a trim: "Transkoderar… n %", "Sparar…", "Gör en förhandsvisning…".
+- Afterwards the window shows the original again, with **Visa det nya klippet**; the new clip
+  reaches Video Inbox within a minute.
 
 ## Phases
 
@@ -95,4 +97,4 @@ In Inkorg → Visa och trimma vald video, next to Spara trim:
 ## Tests (docs/user-tests/asset-manager.md)
 
 Per phase, as for the trim: each kind of conversion on a real clip, its result probed and
-approved, played in Drive, undone; and for phase 1, one converted file sent through DMC.
+approved and played in Drive; and for phase 1, one converted file sent through DMC.

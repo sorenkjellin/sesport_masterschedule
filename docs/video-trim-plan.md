@@ -1,6 +1,6 @@
 # Plan: view and trim videos in the Asset Manager
 
-Status: phases 1–3 built (docs/video-proxy.md), and from phase 4 the proxies made in advance.
+Status: phases 1–3 built (docs/video-proxy.md), and from phase 4 the proxies made in advance. Since 2026-12-02 a trim saves a new clip ("…-TRIM.mov") next to the original instead of a new version, and there is no undo.
 Decided along the way: only in Video Inbox; the original is kept as an older version until the clip
 leaves the inbox (at most Drive's 30 days); leaving the inbox deletes its proxies and, for
 production, its older versions. Each phase is deployed and
@@ -92,11 +92,11 @@ before building trimming on top.
   It is computed in the browser, so there is no waiting.
 - **Rule warnings at once**, using the validation profiles, e.g. "Max duration is 30:00 when
   using …".
-- **A disabled "Spara trim…" button**, so the layout can be tried out before saving exists.
+- **A disabled "Spara…" button**, so the layout can be tried out before saving exists.
 
 ## Phase 3: saving the trim
 
-- **"Spara trim…"** asks once, then starts a trim job: either a second mode of the proxy job, or
+- **"Spara…"** asks once, then starts a trim job: either a second mode of the proxy job, or
   its own job (`services/video-trim`).
 - **How the clip is cut** depends on the codec:
   - **ProRes, and other formats where every frame stands alone:** cut without re-encoding. This is
