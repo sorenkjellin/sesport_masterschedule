@@ -50,6 +50,16 @@
     .overlay .warn:empty { display: none; }
     .overlay .row { justify-content: flex-end; margin-top: 14px; }
     button:disabled { opacity: .45; cursor: default; }
+    /* Konvertera…: the profiles, each a button with what would change, or why it cannot. */
+    .overlay .box.wide { max-width: 760px; width: 92%; max-height: 86vh; display: flex; flex-direction: column; }
+    .options { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+    .option { text-align: left; width: 100%; padding: 8px 12px; background: #141c33; }
+    .option b { color: var(--gold); }
+    .option .what { color: var(--text); margin-left: 8px; }
+    .option .detail { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .option .warn { display: block; color: var(--warn); font-size: 13px; margin-top: 2px; background: none; padding: 0; }
+    .option:disabled { opacity: .6; }
+    .option:disabled b { color: var(--muted); }
     .tc { font: bold 22px/1 "Roboto Mono", Menlo, Consolas, monospace; color: var(--gold); margin: 0 10px 0 14px;
           letter-spacing: .5px; }
     .mono { font-family: "Roboto Mono", Menlo, Consolas, monospace; }
@@ -100,7 +110,8 @@
       <span class="marks" id="marks"></span>
       <span class="newlength" id="newlength"></span>
       <span class="actions">
-        <button id="undo" hidden title="Återställ klippet som det var före den senaste trimningen">Ångra trim…</button>
+        <button id="undo" hidden title="Återställ klippet som det var före den senaste ändringen">Ångra trim…</button>
+        <button id="convert" title="Gör om klippet så att en profil godkänner det (kodek, behållare, storlek, ljud)">Konvertera…</button>
         <button class="save" id="save" disabled title="Klipp originalet vid in- och ut-punkten">Spara trim…</button>
       </span>
     </div>
@@ -109,6 +120,17 @@
     <div class="info">
       <span id="source"></span>
       <span class="keys"><kbd>mellanslag</kbd> spela · <kbd>←</kbd><kbd>→</kbd> en bild · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> en sekund · <kbd>Home</kbd><kbd>End</kbd> till in/ut · <kbd>I</kbd><kbd>O</kbd> sätt in/ut</span>
+    </div>
+  </div>
+
+  <div class="overlay" id="choose" hidden>
+    <div class="box wide">
+      <h3>Konvertera till en profil</h3>
+      <p id="chooseText"></p>
+      <div class="options" id="options"></div>
+      <div class="row">
+        <button id="chooseNo">Avbryt</button>
+      </div>
     </div>
   </div>
 
@@ -137,7 +159,7 @@
     let markOut = 0;    // the last frame kept
     let stopAt = null;  // the frame playing stops on: the out point, when playing started before it
     let rules = null;   // what the profiles say about the length (lengthRules_ in player.js)
-    let fileInfo = null; // { md5, canUndo, trimmedAt, trimmedBy, trimmable } (videoProxy)
+    let fileInfo = null; // { md5, canUndo, trimmedAt, trimmedBy, converted, name, trimmable } (videoProxy)
     let pendingNotice = ''; // shown once the clip is back after a trim
     let reloadedAt = 0;
 
@@ -238,6 +260,8 @@
       fileInfo = r.file || null;
       if (first) { markIn = 0; markOut = frames - 1; }
       $('undo').hidden = !(fileInfo && fileInfo.canUndo);
+      $('undo').textContent = fileInfo && fileInfo.converted ? 'Ångra konvertering…' : 'Ångra trim…';
+      $('convert').disabled = !(fileInfo && fileInfo.trimmable);
       $('notice').hidden = !pendingNotice;
       $('notice').textContent = pendingNotice;
       pendingNotice = '';
@@ -366,7 +390,7 @@
       }
       $('clear').disabled = !trimmed();
       $('save').disabled = !(trimmed() && fileInfo && fileInfo.trimmable);
-      $('save').title = fileInfo && !fileInfo.trimmable ? 'Bara .mov, .mp4 och .mxf kan trimmas här'
+      $('save').title = fileInfo && !fileInfo.trimmable ? 'Bara .mov, .mp4 och .mxf kan trimmas här (en .mxf blir .mov)'
         : 'Klipp originalet vid in- och ut-punkten';
       showVerdict(Math.floor(length / fps + 1e-6));
     }
@@ -446,15 +470,97 @@
     function askUndo() {
       const when = fileInfo.trimmedAt ? ' den ' + new Date(fileInfo.trimmedAt).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' }) : '';
       const who = fileInfo.trimmedBy ? ' av ' + fileInfo.trimmedBy : '';
+      const what = fileInfo.converted ? 'konverteringen' : 'trimningen';
       confirmBox({
-        title: 'Ångra trimningen?',
-        text: 'Klippet återställs som det var före trimningen' + when + who + '. Den trimmade versionen finns sedan kvar som en ' +
-          'äldre version i Drive i 30 dagar.',
+        title: 'Ångra ' + what + '?',
+        text: 'Klippet återställs som det var före ' + what + when + who + (fileInfo.converted ? ', med sitt gamla namn' : '') +
+          '. Den ' + (fileInfo.converted ? 'konverterade' : 'trimmade') + ' versionen finns sedan kvar som en äldre version i Drive i 30 dagar.',
         warnings: [],
-        yes: 'Ångra trim',
+        yes: fileInfo.converted ? 'Ångra konvertering' : 'Ångra trim',
         onYes: () => {
           busy('Startar…', 'Jobbet startar… det kan ta upp till en minut.');
           google.script.run.withSuccessHandler((r) => followTrim(r.run)).withFailureHandler(trimFailed).undoTrim(data.id, fileInfo.md5);
+        },
+      });
+    }
+
+    // --- Converting (convert.js; the same job as a trim) -----------------------------------------
+
+    const minutesText = (m) => (m < 2 ? 'någon minut' : 'ungefär ' + Math.round(m) + ' minuter');
+    const gbText = (gb) => (gb < 1 ? Math.max(1, Math.round(gb * 1000)) + ' MB' : String(Math.round(gb * 10) / 10).replace('.', ',') + ' GB');
+
+    function askConvert() {
+      video.pause();
+      $('chooseText').textContent = 'Hämtar profilerna…';
+      $('options').innerHTML = '';
+      $('choose').hidden = false;
+      $('chooseNo').onclick = () => { $('choose').hidden = true; };
+      google.script.run.withFailureHandler((e) => { $('chooseText').textContent = 'Profilerna kunde inte läsas: ' + (e && e.message || e); })
+        .withSuccessHandler(showOptions).conversionOptions(data.id);
+    }
+
+    function showOptions(r) {
+      const length = markOut - markIn + 1;
+      const part = length / frames;
+      const seconds = Math.floor(length / fps + 1e-6);
+      $('chooseText').textContent = (r.probed ? '' : 'Klippet är inte analyserat än, så profilerna kan inte jämföras. ') +
+        (trimmed() ? 'In- och ut-punkten gäller också: bara delen ' + tc(markIn) + '–' + tc(markOut) + ' blir kvar.' : '');
+      const list = $('options');
+      list.innerHTML = '';
+      if (!r.options.length) $('chooseText').textContent += ' Det finns inga profiler att konvertera till.';
+      // Those that can be done first.
+      r.options.slice().sort((a, b) => (b.ok ? 1 : 0) - (a.ok ? 1 : 0)).forEach((o) => {
+        const b = document.createElement('button');
+        b.className = 'option';
+        const name = document.createElement('b');
+        name.textContent = o.name;
+        b.append(name);
+        if (!o.ok) {
+          b.disabled = true;
+          const why = document.createElement('span');
+          why.className = 'detail';
+          why.textContent = o.reason;
+          b.append(why);
+        } else {
+          const what = document.createElement('span');
+          what.className = 'what';
+          what.textContent = '→ ' + o.label;
+          const detail = document.createElement('span');
+          detail.className = 'detail';
+          detail.textContent = o.changes.join(' · ') + ' — ' + gbText(o.gb * part) + ', ' + minutesText(o.minutes * part);
+          b.append(what, detail);
+          lengthWarnings(o, seconds).concat(o.warnings).forEach((w) => {
+            const warn = document.createElement('span');
+            warn.className = 'warn';
+            warn.textContent = w;
+            b.append(warn);
+          });
+          b.onclick = () => { $('choose').hidden = true; askConversion(o, part, seconds); };
+        }
+        list.append(b);
+      });
+    }
+
+    /** The profile's length limits against the length kept. */
+    function lengthWarnings(o, seconds) {
+      if (o.max != null && seconds > o.max) return ['För lång för profilen (' + hms(seconds) + '): högst ' + hms(o.max) + '. Trimma klippet.'];
+      if (o.min != null && seconds < o.min) return ['För kort för profilen (' + hms(seconds) + '): minst ' + hms(o.min) + '.'];
+      return [];
+    }
+
+    function askConversion(o, part, seconds) {
+      const kept = trimmed() ? ' Bara delen ' + tc(markIn) + '–' + tc(markOut) + ' (' + tc(markOut - markIn + 1) + ') blir kvar.' : '';
+      confirmBox({
+        title: 'Konvertera till ' + o.name + '?',
+        text: 'Klippet blir ' + o.label + ': ' + o.changes.join(', ') + '.' + kept + ' Det tar ' + minutesText(o.minutes * part) +
+          ' och blir ungefär ' + gbText(o.gb * part) + '. Originalet finns kvar som en äldre version i Drive och kan återställas ' +
+          'med Ångra konvertering i 30 dagar, eller tills klippet flyttas från inkorgen.',
+        warnings: lengthWarnings(o, seconds).concat(o.warnings),
+        yes: 'Konvertera',
+        onYes: () => {
+          busy('Startar konverteringen…', 'Jobbet startar… det kan ta upp till en minut.');
+          google.script.run.withSuccessHandler((r) => followTrim(r.run)).withFailureHandler(trimFailed)
+            .saveConversion(data.id, o.key, markIn, markOut, fileInfo.md5);
         },
       });
     }
@@ -472,21 +578,26 @@
     function followTrim(run) {
       google.script.run.withFailureHandler(trimFailed).withSuccessHandler((r) => {
         const undoing = r.action === 'undo';
+        const converting = r.action === 'convert';
         if (r.state === 'error') {
-          return showError((undoing ? 'Trimningen kunde inte ångras: ' : 'Klippet kunde inte trimmas: ') + r.message, backToClip);
+          return showError((undoing ? 'Ändringen kunde inte ångras: ' : converting ? 'Klippet kunde inte konverteras: '
+            : 'Klippet kunde inte trimmas: ') + r.message, backToClip);
         }
         if (r.state === 'done') {
-          pendingNotice = undoing ? 'Trimningen är ångrad: klippet är som före trimningen.'
-            : 'Klippet är trimmat till ' + hms(r.seconds) + '. Originalet kan återställas med Ångra trim tills klippet flyttas från inkorgen (högst 30 dagar).';
+          const named = r.name ? ' Det heter nu ' + r.name + '.' : '';
+          pendingNotice = undoing ? 'Ändringen är ångrad: klippet är som före den.' + named
+            : converting ? 'Klippet är konverterat.' + named + ' Originalet kan återställas med Ångra konvertering tills klippet flyttas från inkorgen (högst 30 dagar).'
+            : 'Klippet är trimmat till ' + hms(r.seconds) + '.' + named + ' Originalet kan återställas med Ångra trim tills klippet flyttas från inkorgen (högst 30 dagar).';
           frames = 0; // a new clip: the in and out points start over
           current = 0;
-          busy('Hämtar det ' + (undoing ? 'återställda' : 'trimmade') + ' klippet…');
+          busy('Hämtar det ' + (undoing ? 'återställda' : converting ? 'konverterade' : 'trimmade') + ' klippet…');
           return load(false);
         }
         if (r.state === 'starting') busy('Startar…', 'Jobbet startar… det kan ta upp till en minut.');
         else if (undoing) busy('Återställer originalet…', 'Den äldre versionen läggs tillbaka i Drive.');
-        else if (r.step === 'upload') busy('Sparar det trimmade klippet i Drive…', 'Det tar en stund för stora klipp.');
-        else if (r.step === 'proxy') busy('Gör en förhandsvisning av det trimmade klippet…', '');
+        else if (r.step === 'upload') busy('Sparar det ' + (converting ? 'konverterade' : 'trimmade') + ' klippet i Drive…', 'Det tar en stund för stora klipp.');
+        else if (r.step === 'proxy') busy('Gör en förhandsvisning av det ' + (converting ? 'konverterade' : 'trimmade') + ' klippet…', '');
+        else if (converting) busy('Konverterar klippet… ' + r.percent + ' %', 'Du kan stänga fönstret: konverteringen fortsätter.', r.percent);
         else busy('Trimmar klippet… ' + r.percent + ' %', '', r.percent);
         setTimeout(() => followTrim(run), 3000);
       }).trimStatus(data.id, run);
@@ -508,11 +619,12 @@
     click('clear', clearMarks);
     click('save', askSave);
     click('undo', askUndo);
+    click('convert', askConvert);
     $('scrub').addEventListener('input', () => seek(Number($('scrub').value)));
 
     window.addEventListener('keydown', (e) => {
-      if (!$('confirm').hidden) {
-        if (e.key === 'Escape') { e.preventDefault(); $('confirm').hidden = true; }
+      if (!$('confirm').hidden || !$('choose').hidden) {
+        if (e.key === 'Escape') { e.preventDefault(); $('confirm').hidden = true; $('choose').hidden = true; }
         return;
       }
       if ($('controls').hidden || e.metaKey || e.ctrlKey || e.altKey) return;

@@ -151,6 +151,32 @@ Use clips you can spare.
       version; it no longer has a proxy (the bucket's `proxies/<its ID>-…` are gone).
 - [ ] **56. Delete a clip from the inbox.** *Expect:* its proxies are gone; the file is in the trash.
 
+### Konvertera… (phase 1: codec, container, size, audio)
+
+Use clips you can spare, and at least one profile the clip fails only on codec or audio.
+
+- [ ] **57. The list.** Open a clip no profile approves, and Konvertera…. *Expect:* every profile,
+      the possible ones first, each with what changes, a size and a time; the rest with a reason
+      (e.g. "Bildfrekvensen 30 kan inte ändras än"); a profile that approves it: "Godkänns redan".
+- [ ] **58. H.264 .mp4 → a ProRes profile.** *Expect:* "Konverterar klippet… n %", "Sparar…", the
+      clip back, renamed to .mov (window notice and Video Inbox's Name); then probed again and
+      "Approved for:" that profile. Note the estimated and the real time.
+- [ ] **59. In Drive.** *Expect:* it plays in Drive's player; Manage versions has the original;
+      the file's ID and folder are unchanged.
+- [ ] **60. Ångra konvertering…** *Expect:* the original back, with its old name and type (.mp4).
+- [ ] **61. Audio only** (a ProRes clip with stereo, to a profile wanting 8 × mono). *Expect:*
+      ProRes unchanged ("…, .mov" without "→"), 8 mono tracks: 1 and 2 the stereo pair, the rest
+      silent.
+- [ ] **62. An MXF.** Byt till .mov. *Expect:* quick (no re-encoding), the clip is now a .mov that
+      plays in Drive, and is probed with the same results.
+- [ ] **63. Trim an MXF.** *Expect:* the trimmed clip is a .mov (renamed).
+- [ ] **64. With in and out points set.** *Expect:* the list and the question say only that part is
+      kept; the result is trimmed and converted.
+- [ ] **65. A heavily compressed clip** (a few Mbit/s). *Expect:* refused or warned about.
+- [ ] **66. Too big** (a long clip to ProRes 422 HQ). *Expect:* refused, naming the size, until
+      it is trimmed.
+- [ ] ⏸ **67. A converted clip sent to playout** (when DMC is staffed). *Expect:* DMC accepts it.
+
 ## Other users 👥
 
 - [ ] **27. A colleague picks a folder in Action.** *Expect:* the move works (it runs with the

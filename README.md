@@ -30,7 +30,8 @@ services/
                          plays, and trimming inbox clips (Inkorg → Visa och trimma vald video;
                          see docs/video-proxy.md)
 docs/                    setup guides: dmc-transfer, media-probe, video-validation, inbox-actions,
-                         text-check, video-proxy; video-trim-plan (view and trim, in phases)
+                         text-check, video-proxy; video-trim-plan (view and trim, in phases),
+                         video-convert-plan (converting to a profile, in phases)
   user-tests/            checklists of what to test by hand, one per spreadsheet
 scripts/
   push.sh                test and deploy an app

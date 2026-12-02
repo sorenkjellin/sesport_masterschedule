@@ -6,9 +6,9 @@
 // is ready when opened. When a video leaves the inbox (actions.js), its proxies are deleted and,
 // when it is moved to production, its older versions in Drive too (leaveInbox_): production gets
 // one version, and a trim can no longer be undone.
-// In and out points can be set, and
-// the dialog shows the new length and which profiles it meets (lengthRules_). Phases 1 and 2 of
-// view-and-trim (docs/video-trim-plan.md): nothing is changed yet.
+// In and out points can be set, and the dialog shows the new length and which profiles it meets
+// (lengthRules_); Spara trim cuts the clip, and Konvertera… converts it to fit a profile
+// (convert.js). Both save a new version of the same Drive file, which Ångra… puts back.
 //
 // Chrome cannot play ProRes or MXF, so the dialog plays a proxy: a small H.264 copy with exactly
 // the same frames, made by the Cloud Run job video-proxy (services/video-proxy) and kept in a
@@ -33,9 +33,9 @@ const PICK_A_CLIP = 'Välj ett klipp i fliken Video Inbox.';
 const READY_HEADER = 'Ready to trim';
 const READY_WAITING = 'Waiting to start job...';
 const READY_YES = 'Yes';
-// The file properties a trim stores (services/video-proxy/src/main.js, TRIM_KEYS).
+// The file properties a trim (or conversion) stores (services/video-proxy/src/main.js, TRIM_KEYS).
 const TRIM_PROPERTY_KEYS = ['sesport.trimmedFrom', 'sesport.trimmedFromMd5', 'sesport.trimmedFromDuration', 'sesport.trimmedAt',
-  'sesport.trimmedBy', 'sesport.trim'];
+  'sesport.trimmedBy', 'sesport.trim', 'sesport.trimmedFromName', 'sesport.converted'];
 // How long a status may go without news before the job is taken to have died (it writes every 10 s).
 const PROXY_STALE_MS = 3 * 60 * 1000;
 // After starting the job, how long to wait for its first status before starting it again.
@@ -43,7 +43,7 @@ const PROXY_START_SECONDS = 5 * 60;
 // The largest trimmed clip the job can hold: it is written in the job's memory (32 GB) before it
 // is uploaded.
 const TRIM_MAX_BYTES = 24e9;
-// The containers a trim can write (services/video-proxy/src/trim.js).
+// The containers a trim can read (services/video-proxy/src/trim.js); an MXF is written as a .mov.
 const TRIM_EXTENSIONS = /\.(mov|mp4|m4v|mxf)$/i;
 // How long a signed link works.
 const PROXY_LINK_SECONDS = 3600;
@@ -108,7 +108,8 @@ function selectedVideo_(sheet, range) {
  *   { state: 'done', url, info, rules, file }  play url (signed for an hour); info as the job wrote
  *                                       it; rules: what the profiles say about its length
  *                                       (lengthRules_); file: { md5, canUndo, trimmedAt, trimmedBy,
- *                                       trimmable }
+ *                                       trimmable, converted (what the last change converted it to,
+ *                                       '' for a trim), name }
  *   { state: 'working', percent }      being made
  *   { state: 'starting' }              the job was started and has not reported yet
  *   { state: 'error', message }        it failed; call again with retry true to try again
@@ -130,6 +131,7 @@ function videoProxy(fileId, retry) {
              rules: lengthRulesOrError_(props),
              file: { md5: file.md5Checksum || '', canUndo: Boolean(props['sesport.trimmedFrom']),
                      trimmedAt: props['sesport.trimmedAt'] || '', trimmedBy: props['sesport.trimmedBy'] || '',
+                     converted: props['sesport.converted'] || '', name: file.name || '',
                      trimmable: TRIM_EXTENSIONS.test(file.name || '') && Boolean(file.md5Checksum) } };
   }
   if (status && status.state === 'working' && now - Date.parse(status.updated) < PROXY_STALE_MS) {
@@ -274,7 +276,7 @@ function undoTrim(fileId, md5) {
 /** The file to trim or untrim; throws (in Swedish) when it changed, or a trim is already running. */
 function trimmableFile_(cfg, fileId, md5) {
   const file = Drive.Files.get(fileId, { supportsAllDrives: true, fields: 'id,name,mimeType,md5Checksum,size,properties' });
-  if (!TRIM_EXTENSIONS.test(file.name || '')) throw new Error(`"${file.name}" kan inte trimmas här: bara .mov, .mp4 och .mxf.`);
+  if (!TRIM_EXTENSIONS.test(file.name || '')) throw new Error(`"${file.name}" kan inte ändras här: bara .mov, .mp4 och .mxf.`);
   if (!md5 || file.md5Checksum !== md5) throw new Error('Klippet har ändrats sedan fönstret öppnades. Stäng och öppna det igen.');
   const running = readProxyStatus_(cfg, trimObject_(fileId));
   if (running && running.state === 'working' && Date.now() - Date.parse(running.updated) < PROXY_STALE_MS) {
@@ -318,7 +320,7 @@ function trimStatus(fileId, run) {
   }
   if (status.state === 'done') afterTrim_(fileId, status);
   return { state: status.state, action: status.action || 'trim', step: status.step || '', percent: Number(status.percent) || 0,
-           md5: status.md5 || '', seconds: status.seconds, message: status.message || '' };
+           md5: status.md5 || '', seconds: status.seconds, message: status.message || '', name: status.name || '' };
 }
 
 /** Once per finished trim: probes the clip again (into its Video Inbox row, which is validated again). */
@@ -331,6 +333,9 @@ function afterTrim_(fileId, status) {
     const inbox = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Video Inbox');
     const inboxRow = inbox ? rowOfFile_(inbox, fileId) : 0;
     if (inboxRow) {
+      // A new container renamed it (clip.mxf -> clip.mov): the row says so at once.
+      const nameCol = readHeaderColumn_(inbox, 'Name');
+      if (status.name && nameCol) inbox.getRange(inboxRow, nameCol).setValue(status.name);
       // Probed again into its row, and validated again with the new length.
       runCloudRunJob_(probeJob_(), { env: { FILE_IDS: fileId, REQUESTED_BY: Session.getEffectiveUser().getEmail() }, taskCount: 1 });
       inbox.getRange(inboxRow, INBOX_HEADERS.length + PROBE_HEADERS.length)
@@ -388,10 +393,15 @@ function startInboxProxies_(sheet, files, ready) {
 
 /** Video Inbox's Ready to trim column (from 1), or 0 when the tab has none. */
 function readyColumn_(sheet) {
+  return readHeaderColumn_(sheet, READY_HEADER);
+}
+
+/** The column (from 1) of sheet headed header (ignoring case), or 0 when none. */
+function readHeaderColumn_(sheet, header) {
   if (!sheet || sheet.getLastColumn() < 1) return 0;
   const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0]
     .map(function (h) { return String(h).trim().toLowerCase(); });
-  return headers.indexOf(READY_HEADER.toLowerCase()) + 1;
+  return headers.indexOf(header.toLowerCase()) + 1;
 }
 
 /** Writes text in fileId's Ready to trim cell in Video Inbox, if it has a row there. */

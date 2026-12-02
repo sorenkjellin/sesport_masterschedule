@@ -7,15 +7,17 @@
 //   same profile, pixel format, bitrate and field order as the original.
 // - PCM audio is written again in the same format (exact to the sample, lossless); other audio is
 //   copied (exact to an audio packet, some 20 ms).
-// - The container stays the same (by the file's extension), and a start timecode moves with the
-//   in point: 10:00:00:00 trimmed from frame 20 at 25 fps starts at 10:00:00:20.
+// - The container stays the same (by the file's extension), except that MXF becomes MOV (nothing
+//   writes MXF: Drive cannot play it). A start timecode moves with the in point: 10:00:00:00
+//   trimmed from frame 20 at 25 fps starts at 10:00:00:20.
 'use strict';
 const { rate } = require('./proxy');
 
 // Codecs whose every frame is a keyframe.
 const INTRA = ['prores', 'dnxhd', 'dnxhr', 'mjpeg', 'jpeg2000', 'v210', 'v410', 'rawvideo', 'cfhd', 'qtrle', 'png'];
 const ENCODERS = { h264: 'libx264', hevc: 'libx265' };
-const FORMATS = { '.mov': 'mov', '.mp4': 'mp4', '.m4v': 'mp4', '.mxf': 'mxf' };
+// The container written for each extension read: MXF is read, and written as MOV.
+const FORMATS = { '.mov': 'mov', '.mp4': 'mp4', '.m4v': 'mp4', '.mxf': 'mov' };
 
 /** What trimming needs to know about the original, from ffprobe's JSON. */
 function describeForTrim(json) {
@@ -26,6 +28,8 @@ function describeForTrim(json) {
   if (!r) throw new Error('the frame rate of the video cannot be read');
   const tags = Object.assign({}, (json.format || {}).tags, video.tags);
   const bitrate = Number(video.bit_rate) || Number((json.format || {}).bit_rate) || 0;
+  const audio = streams.filter((s) => s.codec_type === 'audio');
+  const matrix = (video.side_data_list || []).find((d) => d.rotation !== undefined);
   return {
     codec: video.codec_name,
     profile: video.profile || '',
@@ -34,16 +38,24 @@ function describeForTrim(json) {
     bitrate,
     rate: r,
     timecode: tags.timecode || '',
-    audio: streams.filter((s) => s.codec_type === 'audio').map((s) => s.codec_name),
+    audio: audio.map((s) => s.codec_name),
+    audioChannels: audio.map((s) => Number(s.channels) || 1),
+    width: Number(video.width) || 0,
+    height: Number(video.height) || 0,
+    colorTransfer: video.color_transfer || '',
+    rotation: matrix ? Number(matrix.rotation) || 0 : 0,
   };
 }
 
-/** The container to write for a file name; throws for one this does not trim. */
+/**
+ * The container to write for a file name, and the written file's extension (.mxf becomes .mov);
+ * throws for one this does not trim.
+ */
 function formatOf(name) {
   const ext = (/\.[^.]+$/.exec(String(name).toLowerCase()) || [''])[0];
   const format = FORMATS[ext];
   if (!format) throw new Error(`trimming ${ext || 'files without an extension'} is not supported (only .mov, .mp4 and .mxf)`);
-  return { format, ext };
+  return { format, ext: ext === '.mxf' ? '.mov' : ext };
 }
 
 /**
@@ -104,8 +116,7 @@ function trimArgs(input, output, source, { inFrame, outFrame, format }) {
   });
   const timecode = addFrames(source.timecode, inFrame, Math.round(fps));
   if (timecode) args.push('-timecode', timecode);
-  if (format !== 'mxf') args.push('-movflags', '+faststart');
-  args.push('-f', format, output);
+  args.push('-movflags', '+faststart', '-f', format, output);
   return args;
 }
 

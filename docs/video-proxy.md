@@ -75,8 +75,9 @@ trimmed.
   picked.
 - **PCM audio** (as in ProRes clips) is written again, exact to the sample and lossless. Other audio
   is copied, exact to about 20 ms.
-- **The container stays the same.** Only .mov, .mp4 and .mxf can be trimmed. The start timecode
-  moves with the in point.
+- **The container stays the same, except MXF.** Only .mov, .mp4 and .mxf can be trimmed. Nothing
+  writes MXF (Drive cannot play it): a trimmed MXF becomes a .mov, and the file is renamed
+  (`clip.mxf` → `clip.mov`; undo puts the name back). The start timecode moves with the in point.
 - **At most 24 GB.** The trimmed clip is held in the job's memory before it is uploaded, so the
   window refuses a trim whose result would be larger than that.
 
@@ -93,6 +94,31 @@ trim back as the newest version. The trimmed one stays as an older version. Once
 the original (after 30 days), the window says so; once the clip has left the inbox, there is
 nothing to undo. Undo goes back one trim: after two
 trims, it brings back the clip as it was after the first.
+
+## Converting a clip to fit a profile
+
+**Konvertera…** lists the profiles in Video Profiles. For each one it either says what the clip
+would become, or why it cannot (docs/video-convert-plan.md has the details):
+
+- **What can change:**
+  - the codec (ProRes 422 HQ, 422, 422 LT, 4444, H.264 High or Main, H.265 Main or Main 10, picked from
+    the profile's Codec rule, its bit depth and Mbit);
+  - the container (ProRes → .mov; H.264 and H.265 stay .mp4 when the clip is one; MXF → .mov);
+  - the size (only to the same aspect ratio);
+  - interlaced → progressive, or progressive flagged as interlaced;
+  - the audio layout: the clip's first two channels become the stereo pair, the rest silent.
+- **What cannot yet:** the frame rate (30 → 50 is next), HDR and portrait clips. Such profiles
+  say so in the list.
+- **The quality guard:** a clip too compressed to be worth upgrading is refused, and a meagre one
+  is warned about.
+- **The picture is copied when it can be.** When only the audio or container changes, the video
+  is not re-encoded. **Byt till .mov** (on an MXF) only rewraps it.
+- **In and out points apply too:** the clip is trimmed and converted in one go.
+- **Saving and undoing work as for a trim:** a new version of the same file, renamed when the
+  container changes, then probed and validated again. **Ångra konvertering…** puts the original
+  back, name and all.
+- **Size and time:** the list shows an estimate. Over 24 GB, or over 150 minutes of work, it is
+  refused: trim the clip, or pick a profile with a lower bitrate.
 
 ## How it works
 

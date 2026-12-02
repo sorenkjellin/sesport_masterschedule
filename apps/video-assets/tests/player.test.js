@@ -237,7 +237,7 @@ test('the window learns what it needs to trim: the content, and whether it can b
       properties: { 'sesport.trimmedFrom': 'rev-1', 'sesport.trimmedAt': '2026-11-30T09:30:00Z', 'sesport.trimmedBy': 'a@b' } } } });
   const r = gas.videoProxy('vid1');
   assert.deepEqual(JSON.parse(JSON.stringify(r.file)), { md5: MD5, canUndo: true, trimmedAt: '2026-11-30T09:30:00Z', trimmedBy: 'a@b',
-    trimmable: true });
+    converted: '', name: 'Mål.mov', trimmable: true });
 });
 
 test('Spara trim starts the job in trim mode with the frames, the content it saw and a run ID', () => {
@@ -282,7 +282,7 @@ test('following a trim: starting until this run reports, its progress, and an er
   assert.equal(gas.trimStatus('vid1', 'run-1').state, 'starting', 'an earlier trim\'s "done" is not this one');
   trim = { state: 'working', action: 'trim', step: 'trim', percent: 40, run: 'run-1', updated: fresh() };
   assert.deepEqual(JSON.parse(JSON.stringify(gas.trimStatus('vid1', 'run-1'))),
-    { state: 'working', action: 'trim', step: 'trim', percent: 40, md5: '', message: '' });
+    { state: 'working', action: 'trim', step: 'trim', percent: 40, md5: '', message: '', name: '' });
   trim = { state: 'error', action: 'trim', message: 'Klippet ändrades medan det trimmades.', run: 'run-1', updated: fresh() };
   assert.equal(gas.trimStatus('vid1', 'run-1').message, 'Klippet ändrades medan det trimmades.');
   trim = { state: 'working', action: 'trim', step: 'trim', percent: 40, run: 'run-1', updated: new Date(Date.now() - 4 * 60000).toISOString() };
@@ -348,7 +348,7 @@ test('leaving the inbox for production: the older versions, the trim\'s properti
   assert.deepEqual(JSON.parse(JSON.stringify(gas.leaveInbox_('vid1', true))), { versions: 2, objects: 3 });
   assert.deepEqual(removed, ['rev-1', 'rev-2'], 'all but the newest');
   assert.deepEqual(JSON.parse(JSON.stringify(updates[0].properties)), { 'sesport.trimmedFrom': null, 'sesport.trimmedFromMd5': null, 'sesport.trimmedFromDuration': null,
-    'sesport.trimmedAt': null, 'sesport.trimmedBy': null, 'sesport.trim': null });
+    'sesport.trimmedAt': null, 'sesport.trimmedBy': null, 'sesport.trim': null, 'sesport.trimmedFromName': null, 'sesport.converted': null });
   assert.deepEqual(calls, ['GET ?fields=items(name)&prefix=proxies/vid1-', 'GET ?fields=items(name)&prefix=trims/vid1.',
     'DELETE /proxies/vid1-aaa.mp4', 'DELETE /proxies/vid1-aaa.json', 'DELETE /trims/vid1.json']);
 });
@@ -359,4 +359,99 @@ test('leaving the inbox by Delete keeps the versions; failures are logged and ne
   assert.deepEqual(JSON.parse(JSON.stringify(gas.leaveInbox_('vid1', false))), { versions: 0, objects: 0 });
   assert.deepEqual(removed, []);
   assert.ok(gas.fakes.logs.some((l) => l.includes('The proxies of vid1 were not deleted')));
+});
+
+// --- Konvertera… (convert.js) -------------------------------------------------------------------------
+
+const INBOX_ALL = ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', 'Frame rate', 'Width', 'Height', 'Codec', 'Mbit',
+  'Scan', 'Bit depth', 'Alpha', 'Audio', 'Probe status', 'Ready to trim'];
+const PHONE = { 'sesport.codec': 'H.264 High', 'sesport.frameRate': '25', 'sesport.width': '1920', 'sesport.height': '1080', 'sesport.mbit': '17',
+  'sesport.scan': 'Progressive', 'sesport.bitDepth': '8', 'sesport.alpha': 'No', 'sesport.audio': 'stereo (2 ch)', 'sesport.duration': '60' };
+
+/** A project with Video Profiles (rows under PROFILE_HEADERS) and vid1 as name with properties. */
+function converting({ profiles, name = 'phone.mp4', props = PHONE, fetch = statusFetch(DONE) }) {
+  const headers = ['Profile', 'Codec', 'Frame rate', 'Width', 'Height', 'Max Mbit', 'Scan', 'Audio', 'Max duration', 'Bit depth'];
+  return project({ sheetName: 'Other', fetch, extraSheets: [new FakeSheet('Video Inbox', [INBOX_ALL]),
+    new FakeSheet('Video Profiles', [headers, ...profiles])],
+  files: { vid1: { id: 'vid1', name, mimeType: 'video/mp4', md5Checksum: MD5, size: String(128e6), properties: props } } });
+}
+const optionsOf = (gas) => Object.fromEntries(JSON.parse(JSON.stringify(gas.conversionOptions('vid1').options)).map((o) => [o.key, o]));
+
+test('converting: a target per profile, from the clip and the profile\'s rules', () => {
+  const { gas } = converting({ profiles: [
+    ['Playout', 'ProRes 422*', 25, 1920, 1080, '', 'Progressive', '8 × mono (8 ch)', '0:10:00', ''],
+    ['Small ProRes', 'ProRes 422*', 25, '', '', 120, '', '', '', ''],
+    ['Web', 'H.264 High', 25, 1280, 720, 10, '', '', '', 8],
+    ['Fifty', '', 50, '', '', '', '', '', '', ''],
+    ['As it is', 'H.264*', '', '', '', '', '', '', '', ''],
+    ['Portrait', '', '', 1080, 1920, '', '', '', '', ''],
+  ] });
+  const o = optionsOf(gas);
+  assert.equal(o.Playout.ok, true);
+  assert.deepEqual(o.Playout.target, { video: { codec: 'prores', pixFmt: 'yuv422p10le', prores: 3 }, width: null, height: null, scan: null,
+    audio: [1, 1, 1, 1, 1, 1, 1, 1], container: 'mov', label: 'ProRes 422 HQ, .mov' });
+  assert.deepEqual(o.Playout.changes, ['H.264 High → ProRes 422 HQ', 'ljud stereo (2 ch) → 8 × mono (8 ch)', '.mp4 → .mov']);
+  assert.equal(o.Playout.max, 600);
+  assert.ok(o.Playout.gb > 1 && o.Playout.gb < 2, `about 1.5 GB a minute (${o.Playout.gb})`);
+  assert.equal(o['Small ProRes'].target.video.prores, 1, 'HQ and 422 are over 120 Mbit at 1080p25: LT');
+  assert.deepEqual(o.Web.target.video, { codec: 'h264', pixFmt: 'yuv420p', profile: 'high', kbit: 6900, maxKbit: 10000 }, '0.3 bits a pixel at 720p25, under the profile\'s 10');
+  assert.equal(o.Web.target.width, 1280);
+  assert.equal(o.Web.target.container, 'mp4', 'an .mp4 stays one');
+  assert.deepEqual(o.Web.changes, ['H.264 High kodas om', '1920×1080 → 1280×720']);
+  assert.match(o.Fifty.reason, /Bildfrekvensen 25 kan inte ändras än \(profilen vill ha 50\)/);
+  assert.equal(o['As it is'].reason, 'Klippet godkänns redan.');
+  assert.match(o.Portrait.reason, /ett annat bildformat/);
+});
+
+test('converting: too little to work with is refused or warned about; silence and interlacing are said', () => {
+  const profile = [['P', 'ProRes 422 HQ', '', '', '', '', 'Interlaced TFF', 'stereo (2 ch)', '', '']];
+  const thin = optionsOf(converting({ profiles: profile, props: Object.assign({}, PHONE, { 'sesport.mbit': '2' }) }).gas);
+  assert.match(thin.P.reason, /för hårt komprimerat \(2 Mbit\/s\)/);
+  const meagre = optionsOf(converting({ profiles: profile, props: Object.assign({}, PHONE, { 'sesport.mbit': '4', 'sesport.audio': 'none' }) }).gas);
+  assert.equal(meagre.P.ok, true);
+  assert.equal(meagre.P.target.scan, 'tff', 'progressive flagged as interlaced');
+  assert.ok(meagre.P.warnings.some((w) => /hårt komprimerat/.test(w)));
+  assert.ok(meagre.P.warnings.some((w) => /tyst ljud/.test(w)));
+});
+
+test('converting: an MXF can become a .mov as it is, also unprobed; and is never written as MXF', () => {
+  const { gas } = converting({ profiles: [], name: 'clip.mxf', props: {} });
+  const r = JSON.parse(JSON.stringify(gas.conversionOptions('vid1')));
+  assert.equal(r.probed, false);
+  assert.deepEqual(r.options.map((o) => [o.key, o.ok, o.target.video, o.target.container]), [['.mov', true, 'copy', 'mov']]);
+  const prores = optionsOf(converting({ profiles: [['P', 'ProRes 422 HQ', '', '', '', '', '', '8 × mono (8 ch)', '', '']], name: 'clip.mxf',
+    props: Object.assign({}, PHONE, { 'sesport.codec': 'ProRes 422 HQ', 'sesport.mbit': '180', 'sesport.bitDepth': '10' }) }).gas);
+  assert.equal(prores.P.target.video, 'copy', 'only the audio changes: the picture is copied');
+  assert.equal(prores.P.target.container, 'mov');
+});
+
+test('Konvertera starts the job in trim mode with the target, worked out again here', () => {
+  const { gas, started } = converting({ profiles: [['Playout', 'ProRes 422*', 25, '', '', '', '', '', '', ''],
+    ['Fifty', '', 50, '', '', '', '', '', '', '']] });
+  const r = gas.saveConversion('vid1', 'Playout', 0, 1499, MD5);
+  const env = envOf(started[0]);
+  assert.equal(env.MODE, 'trim');
+  assert.equal(env.RUN_ID, r.run);
+  assert.deepEqual([env.IN_FRAME, env.OUT_FRAME], ['0', '1499']);
+  assert.equal(JSON.parse(env.TARGET).label, 'ProRes 422 HQ, .mov');
+  const again = converting({ profiles: [['Fifty', '', 50, '', '', '', '', '', '', '']] });
+  assert.throws(() => again.gas.saveConversion('vid1', 'Fifty', 0, 1499, MD5), /Bildfrekvensen/);
+  assert.throws(() => again.gas.saveConversion('vid1', 'Nope', 0, 1499, MD5), /ingen profil "Nope"/);
+  assert.throws(() => again.gas.saveConversion('vid1', 'Fifty', 0, 1500, MD5), /Bildfrekvensen|stämmer inte/);
+  assert.equal(again.started.length, 0);
+});
+
+test('Konvertera refuses a result too big for the job, and says to trim', () => {
+  const long = Object.assign({}, PHONE, { 'sesport.duration': '3600' });
+  const { gas, started } = converting({ profiles: [['Playout', 'ProRes 422 HQ', 25, '', '', '', '', '', '', '']], props: long });
+  assert.throws(() => gas.saveConversion('vid1', 'Playout', 0, 1499, MD5), /ungefär \d+ GB, och här går det upp till 24 GB/);
+  assert.equal(started.length, 0);
+});
+
+test('a finished conversion that renamed the clip writes the new name in its Video Inbox row', () => {
+  const inbox = new FakeSheet('Video Inbox', [INBOX_ALL, ['vid1', 'clip.mxf']]);
+  const done = { state: 'done', action: 'convert', run: 'run-1', md5: 'new', seconds: 2, name: 'clip.mov', updated: fresh() };
+  const { gas } = project({ sheetName: 'Other', fetch: statusFetch(DONE, [], done), extraSheets: [inbox] });
+  assert.equal(gas.trimStatus('vid1', 'run-1').name, 'clip.mov');
+  assert.equal(inbox.getRange(2, 2).getValue(), 'clip.mov');
 });

@@ -116,16 +116,17 @@ function googleApi(options = {}) {
 
   /**
    * Uploads body (a Blob, or a web ReadableStream of size bytes) as a new version of a Drive file,
-   * and sets properties on it (a value null removes one) in the same request. Drive keeps the
-   * version before as an older version (Manage versions) for 30 days. Returns the file's fields.
+   * and sets properties on it (a value null removes one) in the same request, and metadata (e.g. a
+   * new name and mimeType) when given. Drive keeps the version before as an older version (Manage
+   * versions) for 30 days. Returns the file's fields.
    */
-  async function uploadNewVersion(fileId, { body, size, contentType, properties, fields = 'id,md5Checksum,headRevisionId,size' }) {
+  async function uploadNewVersion(fileId, { body, size, contentType, properties, metadata, fields = 'id,md5Checksum,headRevisionId,size' }) {
     const start = await call(DRIVE_UPLOAD + encodeURIComponent(fileId) + '?uploadType=resumable&supportsAllDrives=true&fields=' +
       encodeURIComponent(fields), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': contentType,
         'X-Upload-Content-Length': String(size) },
-      body: JSON.stringify({ properties: properties || {} }),
+      body: JSON.stringify(Object.assign({}, metadata, { properties: properties || {} })),
     });
     const session = start.headers.get('location');
     if (!session) throw new Error('Drive gave no upload address');

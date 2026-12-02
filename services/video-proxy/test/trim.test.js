@@ -61,14 +61,14 @@ test('the start timecode moves with the in point; drop frame is left alone', () 
   assert.equal(trimLib.addFrames('23:59:59:29', 2, 30), '00:00:00:01');
   assert.equal(trimLib.addFrames('01:00:00;00', 5, 30), '');
   assert.equal(trimLib.addFrames('', 5, 25), '');
-  const args = trimLib.trimArgs('i', 'o', source({ timecode: '10:00:00:00' }), { inFrame: 1500, outFrame: 1600, format: 'mxf' });
+  const args = trimLib.trimArgs('i', 'o', source({ timecode: '10:00:00:00' }), { inFrame: 1500, outFrame: 1600, format: 'mov' });
   assert.equal(after(args, '-timecode'), '10:01:00:00');
-  assert.ok(!args.includes('-movflags'), 'not for MXF');
 });
 
 test('the container comes from the file\'s extension', () => {
   assert.deepEqual(trimLib.formatOf('Mål.MOV'), { format: 'mov', ext: '.mov' });
-  assert.deepEqual(trimLib.formatOf('a.mxf'), { format: 'mxf', ext: '.mxf' });
+  assert.deepEqual(trimLib.formatOf('a.mxf'), { format: 'mov', ext: '.mov' }, 'nothing writes MXF');
+  assert.deepEqual(trimLib.formatOf('a.m4v'), { format: 'mp4', ext: '.m4v' });
   assert.throws(() => trimLib.formatOf('a.avi'), /\.avi is not supported/);
   assert.throws(() => trimLib.trimArgs('i', 'o', source(), { inFrame: 10, outFrame: 9, format: 'mov' }), /no frames/);
 });
@@ -101,11 +101,12 @@ function fakeApi(files, dir) {
     writeJson: async (bucket, object, value) => { writes.push({ object, value }); },
     uploadFile: async (bucket, object) => { writes.push({ object }); },
     getFile: async (id) => JSON.parse(JSON.stringify(files[id])),
-    uploadNewVersion: async (id, { body, size, contentType, properties }) => {
+    uploadNewVersion: async (id, { body, size, contentType, properties, metadata }) => {
       const kept = path.join(dir, `uploaded-${uploads.length}${path.extname(files[id].name)}`);
       fs.writeFileSync(kept, Buffer.from(await new Response(body).arrayBuffer()));
       assert.equal(fs.statSync(kept).size, size, 'the size given is the size sent');
-      uploads.push({ id, kept, contentType, properties });
+      uploads.push({ id, kept, contentType, properties, metadata });
+      if (metadata) Object.assign(files[id], metadata);
       files[id].properties = Object.assign({}, files[id].properties, properties);
       Object.keys(files[id].properties).forEach((k) => { if (files[id].properties[k] === null) delete files[id].properties[k]; });
       files[id].md5Checksum = 'new-md5-' + uploads.length;
@@ -126,7 +127,8 @@ test('end to end: a ProRes clip is trimmed to exactly its frames 20–69, and th
     '-f', 'lavfi', '-i', 'sine=d=4:r=48000', '-c:v', 'prores_ks', '-profile:v', '3', '-c:a', 'pcm_s24le',
     '-timecode', '10:00:00:00', original]);
   const drive = await fakeDrive(original);
-  const files = { F: { id: 'F', name: 'Mål.mov', md5Checksum: 'm1', headRevisionId: 'rev-1', properties: { 'sesport.duration': '4' } } };
+  const files = { F: { id: 'F', name: 'Mål.mov', mimeType: 'video/quicktime', md5Checksum: 'm1', headRevisionId: 'rev-1',
+    properties: { 'sesport.duration': '4' } } };
   const api = fakeApi(files, dir);
   try {
     const trimReadies = [];
@@ -139,7 +141,9 @@ test('end to end: a ProRes clip is trimmed to exactly its frames 20–69, and th
     assert.deepEqual(frameHashes(up.kept), frameHashes(original).slice(20, 70), 'exactly frames 20–69, unchanged');
     assert.equal(up.contentType, 'video/quicktime');
     assert.deepEqual(up.properties, { 'sesport.trimmedFrom': 'rev-1', 'sesport.trimmedFromMd5': 'm1', 'sesport.trimmedFromDuration': '4',
-      'sesport.trimmedAt': '2026-11-30T12:00:00.000Z', 'sesport.trimmedBy': 'a@b', 'sesport.trim': '20-69', 'sesport.duration': '2' });
+      'sesport.trimmedAt': '2026-11-30T12:00:00.000Z', 'sesport.trimmedBy': 'a@b', 'sesport.trim': '20-69', 'sesport.duration': '2',
+      'sesport.trimmedFromName': null, 'sesport.converted': null });
+    assert.equal(up.metadata, undefined, 'the same name and type');
     const tc = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', up.kept]).toString())
       .streams.find((s) => s.codec_type === 'video').tags.timecode;
     assert.equal(tc, '10:00:00:20');

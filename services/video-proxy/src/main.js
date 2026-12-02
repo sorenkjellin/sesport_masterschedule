@@ -13,7 +13,11 @@
 //   is stored on the file (sesport.trimmedFrom), so the trim can be undone. Then it makes the new
 //   version's proxy from the trimmed file. EXPECTED_MD5: the content the person trimmed; a file
 //   changed since is not touched.
-// undo: puts the version before the last trim back as the newest version.
+//   With TARGET (JSON, convert.js) the clip is also converted, in the same pass: another codec,
+//   container, size or audio layout, as picked from a profile by the Asset Manager. A new container
+//   renames the file (clip.mxf -> clip.mov; nothing writes MXF), and an MXF is trimmed into a .mov.
+// undo: puts the version before the last trim (or conversion) back as the newest version, with its
+//   name.
 // Both write their status to OBJECT.json as above, with action 'trim' or 'undo', step, and when
 // done the new content's md5.
 //
@@ -26,7 +30,7 @@
 //
 // Settings (environment variables): BUCKET and SPREADSHEET_ID (set when deploying), SHEET_NAME
 // (default Video Inbox), MODE, FILE_ID, OBJECT,
-// REQUESTED_BY, and for trim IN_FRAME, OUT_FRAME and EXPECTED_MD5, for undo EXPECTED_MD5, and
+// REQUESTED_BY, and for trim IN_FRAME, OUT_FRAME, EXPECTED_MD5 and TARGET (optional), for undo EXPECTED_MD5, and
 // RUN_ID, written in the status so the window knows it is this run's (set per run), FONT_FILE (set
 // in the Dockerfile).
 'use strict';
@@ -35,13 +39,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { makeProxy, runCommand, countArgs } = require('./proxy');
 const { describeForTrim, formatOf, trimArgs, INTRA } = require('./trim');
+const { CONTAINERS, unsupported, convertArgs, convertedName } = require('./convert');
 const { googleApi, driveRelay } = require('./google');
 
 const PROGRESS_EVERY_MS = 10000;
 // The properties a trim stores on the file, so it can be undone.
 const TRIM_KEYS = ['sesport.trimmedFrom', 'sesport.trimmedFromMd5', 'sesport.trimmedFromDuration', 'sesport.trimmedAt',
-  'sesport.trimmedBy', 'sesport.trim'];
-const CONTENT_TYPES = { mov: 'video/quicktime', mp4: 'video/mp4', mxf: 'application/mxf' };
+  'sesport.trimmedBy', 'sesport.trim', 'sesport.trimmedFromName', 'sesport.converted'];
+const CONTENT_TYPES = { mov: 'video/quicktime', mp4: 'video/mp4' };
 // The Video Inbox column, and what it says (the Asset Manager writes "Waiting to start job..." when
 // it starts the job: apps/video-assets/src/player.js).
 const READY_HEADER = 'Ready to trim';
@@ -128,52 +133,64 @@ function proxyObject(fileId, md5) {
 class Refusal extends Error {}
 
 /**
- * Trims fileId to the frames inFrame..outFrame and uploads it as a new version, then makes its
- * proxy. deps as for run, plus exec (runs ffmpeg and ffprobe; tests replace it).
+ * Trims fileId to the frames inFrame..outFrame (and converts it to target, if given) and uploads it
+ * as a new version, then makes its proxy. deps as for run, plus exec (runs ffmpeg and ffprobe; tests
+ * replace it).
  */
-async function trim({ fileId, bucket, object, inFrame, outFrame, expectedMd5, requestedBy, runId }, { api, relay = driveRelay,
+async function trim({ fileId, bucket, object, inFrame, outFrame, expectedMd5, requestedBy, runId, target }, { api, relay = driveRelay,
   make = makeProxy, exec = runCommand, now = () => new Date(), tmpDir = os.tmpdir(), fontFile = '', source,
   ready = async () => {} } = {}) {
   const status = statusWriter(api, bucket, object + '.json', now, runId);
+  const action = target ? 'convert' : 'trim';
   let relayed;
   let output;
   try {
-    await status({ state: 'working', action: 'trim', step: 'trim', percent: 0 });
-    const fields = 'id,name,md5Checksum,headRevisionId,size,properties';
+    await status({ state: 'working', action, step: 'trim', percent: 0 });
+    const fields = 'id,name,mimeType,md5Checksum,headRevisionId,size,properties';
     const file = await api.getFile(fileId, fields);
     if (file.md5Checksum !== expectedMd5) {
       throw new Refusal('Klippet har ändrats sedan fönstret öppnades. Stäng och öppna det igen.');
     }
-    const { format, ext } = formatOf(file.name);
+    const { format, ext } = target ? { format: target.container, ext: CONTAINERS[target.container].ext } : formatOf(file.name);
+    const name = target ? convertedName(file.name, target.container) : file.name.replace(/\.mxf$/i, ext);
     await ready(fileId, READY.working);
     output = path.join(tmpDir, `trim-${process.pid}-${Date.now()}${ext}`);
     relayed = await relay({ fileId, source, token: api.token });
     const original = describeForTrim(JSON.parse(await exec('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams',
       '-show_format', relayed.url])));
+    const why = target ? unsupported(original, target) : '';
+    if (why) throw new Refusal(why);
     const count = outFrame - inFrame + 1;
     const seconds = count / original.rate.fps;
-    console.log(`Trimming "${file.name}" (${original.codec}${INTRA.includes(original.codec) ? ', copied' : ', re-encoded'}) ` +
-      `to frames ${inFrame}–${outFrame} (${count} frames), requested by ${requestedBy || 'unknown'}`);
-    const progress = throttled((percent) => status({ state: 'working', action: 'trim', step: 'trim', percent }));
+    console.log(target
+      ? `Converting "${file.name}" (${original.codec}) to ${target.label} as "${name}", frames ${inFrame}–${outFrame} (${count} frames), ` +
+        `requested by ${requestedBy || 'unknown'}`
+      : `Trimming "${file.name}" (${original.codec}${INTRA.includes(original.codec) ? ', copied' : ', re-encoded'}) ` +
+        `to frames ${inFrame}–${outFrame} (${count} frames)${name !== file.name ? ` as "${name}"` : ''}, requested by ${requestedBy || 'unknown'}`);
+    const progress = throttled((percent) => status({ state: 'working', action, step: 'trim', percent }));
     const read = (chunk) => {
       const m = /out_time_(?:us|ms)=(\d+)/g;
       let hit;
       while ((hit = m.exec(chunk))) progress.report(Number(hit[1]) / 1e6 / seconds);
     };
-    await exec('ffmpeg', trimArgs(relayed.url, output, original, { inFrame, outFrame, format }), { onStdout: read });
+    await exec('ffmpeg', target ? convertArgs(relayed.url, output, original, { inFrame, outFrame, target })
+      : trimArgs(relayed.url, output, original, { inFrame, outFrame, format }), { onStdout: read });
     await progress.flush();
     const made = JSON.parse(await exec('ffprobe', countArgs(output))).streams[0] || {};
     if (Number(made.nb_read_packets) !== count) {
-      throw new Error(`the trimmed clip has ${made.nb_read_packets} frames, not ${count}; nothing was changed`);
+      throw new Error(`the ${target ? 'converted' : 'trimmed'} clip has ${made.nb_read_packets} frames, not ${count}; nothing was changed`);
     }
     // Once more, just before it is replaced: nobody may have changed it meanwhile.
     const before = await api.getFile(fileId, fields);
     if (before.md5Checksum !== expectedMd5) throw new Refusal('Klippet ändrades medan det trimmades. Ingenting har ändrats.');
-    await status({ state: 'working', action: 'trim', step: 'upload', percent: 0 });
+    await status({ state: 'working', action, step: 'upload', percent: 0 });
     const props = before.properties || {};
     const blob = await fs.openAsBlob(output);
+    const renamed = name !== before.name;
     const updated = await api.uploadNewVersion(fileId, {
       body: blob, size: blob.size, contentType: CONTENT_TYPES[format],
+      // A new container: the new name, and the type Drive plays it as.
+      metadata: renamed || before.mimeType !== CONTENT_TYPES[format] ? { name, mimeType: CONTENT_TYPES[format] } : undefined,
       properties: {
         'sesport.trimmedFrom': before.headRevisionId,
         'sesport.trimmedFromMd5': before.md5Checksum,
@@ -181,13 +198,16 @@ async function trim({ fileId, bucket, object, inFrame, outFrame, expectedMd5, re
         'sesport.trimmedAt': now().toISOString(),
         'sesport.trimmedBy': String(requestedBy || '').slice(0, 100) || null,
         'sesport.trim': `${inFrame}-${outFrame}`,
+        // Undo puts the name back; the label says what it was converted to.
+        'sesport.trimmedFromName': renamed ? before.name : null,
+        'sesport.converted': target ? String(target.label || '').slice(0, 60) : null,
         // The new length at once; the probe the Asset Manager starts afterwards writes the rest.
         'sesport.duration': String(Math.floor(seconds + 1e-6)),
       },
     });
-    console.log(`Uploaded the trimmed "${file.name}" as a new version (${updated.md5Checksum}); the old one is revision ${before.headRevisionId}`);
+    console.log(`Uploaded the ${target ? 'converted' : 'trimmed'} "${name}" as a new version (${updated.md5Checksum}); the old one is revision ${before.headRevisionId}`);
     // The new version's proxy, from the local file: the window can show it at once.
-    await status({ state: 'working', action: 'trim', step: 'proxy', percent: 0 });
+    await status({ state: 'working', action, step: 'proxy', percent: 0 });
     let proxied = false;
     try {
       const target = proxyObject(fileId, updated.md5Checksum);
@@ -202,16 +222,17 @@ async function trim({ fileId, bucket, object, inFrame, outFrame, expectedMd5, re
         fs.rmSync(proxyFile, { force: true });
       }
     } catch (e) {
-      console.warn(`Trimmed, but the new proxy was not made (the window makes it when opened): ${e.message}`);
+      console.warn(`Saved, but the new proxy was not made (the window makes it when opened): ${e.message}`);
     }
     // Empty when there is no proxy yet: the next rebuild of Video Inbox starts one.
     await ready(fileId, proxied ? READY.yes : '');
-    const done = { state: 'done', action: 'trim', md5: updated.md5Checksum, frames: count, seconds: Math.floor(seconds + 1e-6) };
+    const done = { state: 'done', action, md5: updated.md5Checksum, frames: count, seconds: Math.floor(seconds + 1e-6) };
+    if (renamed) done.name = name;
     await status(done);
     return done;
   } catch (e) {
-    console.error(`Failed to trim ${fileId}: ${e.message}`);
-    await failed(status, 'trim', e);
+    console.error(`Failed to ${action} ${fileId}: ${e.message}`);
+    await failed(status, action, e);
     // The clip is as it was. Empty: the next rebuild finds its proxy ("Yes") or makes one.
     await ready(fileId, '');
     throw e;
@@ -245,10 +266,14 @@ async function undo({ fileId, bucket, object, expectedMd5, requestedBy, runId },
     const cleared = {};
     TRIM_KEYS.forEach((k) => { cleared[k] = null; });
     cleared['sesport.duration'] = props['sesport.trimmedFromDuration'] || null;
+    const contentType = res.headers.get('content-type') || file.mimeType;
+    const oldName = props['sesport.trimmedFromName'];
     const updated = await api.uploadNewVersion(fileId, {
-      body: res.body, size, contentType: res.headers.get('content-type') || file.mimeType, properties: cleared,
+      body: res.body, size, contentType, properties: cleared,
+      metadata: oldName ? { name: oldName, mimeType: contentType } : undefined,
     });
     const done = { state: 'done', action: 'undo', md5: updated.md5Checksum };
+    if (oldName) done.name = oldName;
     await status(done);
     // The original's proxy is usually still there; if not, the next rebuild or the window makes it.
     let proxy = null;
@@ -283,7 +308,8 @@ async function main(env) {
   if (missing.length) throw new Error('Not set: ' + missing.join(', '));
   console.log(`${mode} of ${env.FILE_ID} (status gs://${env.BUCKET}/${env.OBJECT}.json), requested by ${env.REQUESTED_BY || 'unknown'}`);
   const args = { fileId: env.FILE_ID, bucket: env.BUCKET, object: env.OBJECT, requestedBy: env.REQUESTED_BY,
-    expectedMd5: env.EXPECTED_MD5, inFrame: Number(env.IN_FRAME), outFrame: Number(env.OUT_FRAME), runId: env.RUN_ID };
+    expectedMd5: env.EXPECTED_MD5, inFrame: Number(env.IN_FRAME), outFrame: Number(env.OUT_FRAME), runId: env.RUN_ID,
+    target: env.TARGET ? JSON.parse(env.TARGET) : null };
   const api = googleApi();
   const ready = readyWriter(api, env.SPREADSHEET_ID ? { spreadsheetId: env.SPREADSHEET_ID, sheetName: env.SHEET_NAME || 'Video Inbox' } : null);
   const deps = { api, fontFile: env.FONT_FILE || '', ready };
