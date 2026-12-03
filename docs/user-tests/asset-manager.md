@@ -201,13 +201,13 @@ Use clips you can spare, and at least one profile the clip fails only on codec o
 
 ### Normalisera bilder
 
-- [ ] **71. The question.** Bilder → Normalisera bilder. *Expect:* "Normalisera n bilder?" with
+- [x] **71. The question.** Bilder → Normalisera bilder. *Expect:* "Normalisera n bilder?" with
       how many are landscape and portrait, the warning that originals cannot be restored, and
       what is left alone (square, rotated photos, other formats). No starts nothing.
-- [ ] **72. A run.** Answer Yes. *Expect:* within minutes a mail "Bilderna är normaliserade",
+- [x] **72. A run.** Answer Yes. *Expect:* within minutes a mail "Bilderna är normaliserade",
       listing what changed; Image Assets is rebuilt and those images are 1920 × 1080 or
       720 × 1080. In Drive, the image looks stretched as expected and Manage versions shows only one.
-- [ ] **73. Again.** *Expect:* "Alla bilder har redan rätt storlek".
+- [x] **73. Again.** *Expect:* "Alla bilder har redan rätt storlek".
 - [ ] **74. Elmo.** In the master schedule, Lista bilder shows the images as changed, and Ladda upp
       sends them.
 
