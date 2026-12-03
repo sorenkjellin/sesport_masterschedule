@@ -39,4 +39,4 @@ gcloud run jobs deploy "$JOB" \
   --memory 32Gi
 
 echo
-echo "Deployed. Video Inbox (Ready for edit) and Inkorg → Visa och ändra valt klipp start it."
+echo "Deployed. Video Inbox (Ready for edit), Inkorg → Visa och ändra valt klipp and Bilder → Normalisera bilder start it."
