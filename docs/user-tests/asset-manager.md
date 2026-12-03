@@ -190,7 +190,7 @@ Use clips you can spare, and at least one profile the clip fails only on codec o
 
 #### A new frame rate (frames repeated)
 
-- [ ] **75. A 23.976 clip to a 50 fps profile** (e.g. Krantz2). *Expect:* the profile lists
+- [x] **75. A 23.976 clip to a 50 fps profile** (e.g. Krantz2). *Expect:* the profile lists
       "23,976 → 50 fps" and the warning that frames are repeated; the new clip
       "…-TRANSCODE.mp4" probes as 50 fps, has the same duration, and plays in sync.
 - [ ] **76. With in and out points.** *Expect:* the new clip starts and ends on the frames you
