@@ -33,7 +33,7 @@
     .meta b { color: var(--text); font-size: 15px; margin-right: 8px; }
     .meta span { margin-right: 10px; }
     .badge { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: bold;
-             background: #c5221f; color: #fff; margin-right: 8px; vertical-align: 1px; }
+             background: #3855f2; color: #fff; margin-right: 8px; vertical-align: 1px; }
     .badge.rerun { background: #3c4566; }
     .title { font-size: 20px; font-weight: bold; margin-top: 2px; }
     .subtitle { font-weight: bold; color: var(--muted); }
@@ -112,7 +112,7 @@
           list.hidden = true;
           const body = el('div', 'body');
           const meta = el('div', 'meta');
-          if (/^live$/i.test(s.live)) meta.append(el('span', 'badge', 'LIVE'));
+          if (/^live$/i.test(s.live)) meta.append(el('span', 'badge', 'DIREKT'));
           else if (/rerun|repris/i.test(s.live)) meta.append(el('span', 'badge rerun', 'REPRIS'));
           const time = el('b', '', s.start + (s.end ? '–' + s.end : '–?'));
           if (s.endFromNext) { time.textContent += ' ?'; time.title = 'Sluttid saknas: till nästa programs start'; }
