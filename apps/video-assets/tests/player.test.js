@@ -361,7 +361,7 @@ test('converting: a target per profile, from the clip and the profile\'s rules',
   const o = optionsOf(gas);
   assert.equal(o.Playout.ok, true);
   assert.deepEqual(o.Playout.target, { video: { codec: 'prores', pixFmt: 'yuv422p10le', prores: 3 }, width: null, height: null, scan: null,
-    audio: [1, 1, 1, 1, 1, 1, 1, 1], container: 'mov', label: 'ProRes 422 HQ, .mov' });
+    audio: [1, 1, 1, 1, 1, 1, 1, 1], fps: null, container: 'mov', label: 'ProRes 422 HQ, .mov' });
   assert.deepEqual(o.Playout.changes, ['H.264 High → ProRes 422 HQ', 'ljud stereo (2 ch) → 8 × mono (8 ch)', '.mp4 → .mov']);
   assert.equal(o.Playout.max, 600);
   assert.ok(o.Playout.gb > 1 && o.Playout.gb < 2, `about 1.5 GB a minute (${o.Playout.gb})`);
@@ -370,7 +370,11 @@ test('converting: a target per profile, from the clip and the profile\'s rules',
   assert.equal(o.Web.target.width, 1280);
   assert.equal(o.Web.target.container, 'mp4', 'an .mp4 stays one');
   assert.deepEqual(o.Web.changes, ['H.264 High kodas om', '1920×1080 → 1280×720']);
-  assert.match(o.Fifty.reason, /Bildfrekvensen 25 kan inte ändras än \(profilen vill ha 50\)/);
+  assert.equal(o.Fifty.ok, true, 'a new frame rate: frames repeated');
+  assert.equal(o.Fifty.target.fps, '50');
+  assert.deepEqual(o.Fifty.target.video, { codec: 'h264', pixFmt: 'yuv420p', profile: 'high', kbit: 17000, maxKbit: 25500 });
+  assert.deepEqual(o.Fifty.changes, ['H.264 High kodas om', '25 → 50 fps']);
+  assert.ok(o.Fifty.warnings.some((w) => /bilder upprepas: samma längd/.test(w)));
   assert.equal(o['As it is'].reason, 'Klippet godkänns redan.');
   assert.match(o.Portrait.reason, /ett annat bildformat/);
 });
@@ -409,11 +413,14 @@ test('Konvertera starts the job in trim mode with the target, worked out again h
   cut.gas.saveConversion('vid1', 'Playout', 10, 1499, MD5);
   assert.equal(envOf(cut.started[0]).TRIMMED, '1', 'with an in point: trimmed too');
   assert.equal(JSON.parse(env.TARGET).label, 'ProRes 422 HQ, .mov');
-  const again = converting({ profiles: [['Fifty', '', 50, '', '', '', '', '', '', '']] });
-  assert.throws(() => again.gas.saveConversion('vid1', 'Fifty', 0, 1499, MD5), /Bildfrekvensen/);
+  const interlaced = Object.assign({}, PHONE, { 'sesport.scan': 'Interlaced TFF' });
+  const again = converting({ profiles: [['Fifty', '', 50, '', '', '', '', '', '', '']], props: interlaced });
+  assert.throws(() => again.gas.saveConversion('vid1', 'Fifty', 0, 1499, MD5), /sammanflätade klipp/);
   assert.throws(() => again.gas.saveConversion('vid1', 'Nope', 0, 1499, MD5), /ingen profil "Nope"/);
-  assert.throws(() => again.gas.saveConversion('vid1', 'Fifty', 0, 1500, MD5), /Bildfrekvensen|stämmer inte/);
   assert.equal(again.started.length, 0);
+  const fifty = converting({ profiles: [['Fifty', '', 50, '', '', '', '', '', '', '']] });
+  fifty.gas.saveConversion('vid1', 'Fifty', 0, 1499, MD5);
+  assert.equal(JSON.parse(envOf(fifty.started[0]).TARGET).fps, '50', 'the new frame rate goes to the job');
 });
 
 test('Konvertera refuses a result too big for the job, and says to trim', () => {
@@ -421,6 +428,21 @@ test('Konvertera refuses a result too big for the job, and says to trim', () => 
   const { gas, started } = converting({ profiles: [['Playout', 'ProRes 422 HQ', 25, '', '', '', '', '', '', '']], props: long });
   assert.throws(() => gas.saveConversion('vid1', 'Playout', 0, 1499, MD5), /ungefär \d+ GB, och här går det upp till 24 GB/);
   assert.equal(started.length, 0);
+});
+
+test('converting: a new frame rate goes up to the highest allowed (23.976 → 50, not 25), or down; NTSC rates as ratios', () => {
+  const film = Object.assign({}, PHONE, { 'sesport.frameRate': '23.976' });
+  const o = optionsOf(converting({ profiles: [['Both', '', '25 / 50', '', '', '', '', '', '', ''], ['NTSC', '', 29.97, '', '', '', '', '', '', '']],
+    props: film }).gas);
+  assert.equal(o.Both.target.fps, '50');
+  assert.deepEqual(o.Both.changes, ['H.264 High kodas om', '23,976 → 50 fps']);
+  assert.equal(o.NTSC.target.fps, '30000/1001');
+  const fast = optionsOf(converting({ profiles: [['Fifty', '', 50, '', '', '', '', '', '', '']],
+    props: Object.assign({}, PHONE, { 'sesport.frameRate': '59.94' }) }).gas);
+  assert.equal(fast.Fifty.target.fps, '50');
+  assert.ok(fast.Fifty.warnings.some((w) => /hoppas över/.test(w)));
+  const odd = optionsOf(converting({ profiles: [['Odd', '', 12, '', '', '', '', '', '', '']], props: film }).gas);
+  assert.match(odd.Odd.reason, /Bildfrekvensen 23,976 kan inte bli 12/);
 });
 
 test('converting: H.264 and H.265 are written as .mp4, also from a ProRes .mov', () => {

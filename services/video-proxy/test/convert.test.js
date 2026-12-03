@@ -243,3 +243,41 @@ test('a trim of an MXF writes a .mov', { skip: !CAN && 'ffmpeg with prores_ks is
     fs.rmSync(r.dir, { recursive: true, force: true });
   }
 });
+
+// --- A new frame rate (whole frames repeated or dropped) -----------------------------------------
+
+test('a new frame rate: the fps filter, the frames that last as long, the GOP and timecode at the new rate', () => {
+  const film = source({ rate: { num: 24000, den: 1001, fps: 24000 / 1001 }, timecode: '10:00:00:12' });
+  const t = target({ video: { codec: 'h264', profile: 'high', pixFmt: 'yuv420p', kbit: 15000, maxKbit: 22500 }, container: 'mp4', fps: '50' });
+  const args = convert.convertArgs('in.mp4', 'out.mp4', film, { inFrame: 0, outFrame: 239, target: t });
+  assert.match(after(args, '-filter_complex'), /\[0:v:0\]fps=50,format=yuv420p\[v\]/);
+  assert.equal(after(args, '-frames:v'), '500', '240 frames of 23.976 (10.01 s) last as long as 500 of 50');
+  assert.equal(after(args, '-t'), '10.010000', 'the same length');
+  assert.equal(after(args, '-g'), '100', 'two seconds at 50');
+  assert.equal(after(args, '-timecode'), '10:00:00:25');
+  assert.equal(convert.framesWritten(240, 24000 / 1001, t), 500);
+  assert.equal(convert.framesWritten(240, 25, target()), 240, 'no new rate: the kept frames');
+  assert.equal(convert.retime('01:00:00:23', 24, 50), '01:00:00:47');
+  assert.equal(convert.retime('01:00:00:29', 30, 25), '01:00:00:24');
+  assert.equal(convert.retime('', 24, 50), '');
+  assert.equal(convert.unsupported(source({ fieldOrder: 'tt' }), t), 'Bildfrekvensen kan inte ändras på sammanflätade klipp än.');
+  assert.equal(convert.unsupported(film, Object.assign({}, t, { scan: 'tff' })), 'Bildfrekvensen kan inte ändras på sammanflätade klipp än.');
+  assert.equal(convert.unsupported(film, t), '');
+});
+
+test('end to end: 23.976 H.264 becomes 50p H.264, the same length, frames repeated', { skip: !CAN && 'ffmpeg with libx264 is not installed' }, async () => {
+  const r = await convertClip('Krantz.mp4', ['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24000/1001:duration=3', '-f', 'lavfi', '-i', 'sine=d=3',
+    '-c:v', 'libx264', '-c:a', 'aac', '-ac', '2'], { inFrame: 0, outFrame: 71, trimmed: false, mimeType: 'video/mp4',
+    target: target({ video: { codec: 'h264', profile: 'high', pixFmt: 'yuv420p', kbit: 2000, maxKbit: 3000 }, container: 'mp4', fps: '50',
+      label: 'H.264 High, .mp4' }) });
+  try {
+    assert.equal(r.done.name, 'Krantz-TRANSCODE.mp4');
+    assert.equal(r.done.frames, 150, '72 frames of 23.976 (3.003 s) as 50p');
+    const v = probe(r.up.kept).find((s) => s.codec_type === 'video');
+    assert.equal(v.r_frame_rate, '50/1');
+    assert.equal(Number(v.nb_read_frames), 150);
+  } finally {
+    r.close();
+    fs.rmSync(r.dir, { recursive: true, force: true });
+  }
+});

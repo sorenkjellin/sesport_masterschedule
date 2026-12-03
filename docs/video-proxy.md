@@ -98,9 +98,11 @@ would become, or why it cannot (docs/video-convert-plan.md has the details):
   - the container (H.264 and H.265 → .mp4; ProRes → .mov; MXF → .mov);
   - the size (only to the same aspect ratio);
   - interlaced → progressive, or progressive flagged as interlaced;
-  - the audio layout: the clip's first two channels become the stereo pair, the rest silent.
-- **What cannot yet:** the frame rate (30 → 50 is next), HDR and portrait clips. Such profiles
-  say so in the list.
+  - the audio layout: the clip's first two channels become the stereo pair, the rest silent;
+  - the frame rate (23.976 or 29.97 → 50, say), by repeating whole frames: the same length, no
+    artefacts, a slight hitch now and then on pans. Progressive clips only.
+- **What cannot yet:** HDR and portrait clips, and interlaced clips at another frame rate. Such
+  profiles say so in the list.
 - **The quality guard:** a clip too compressed to be worth upgrading is refused, and a meagre one
   is warned about.
 - **The picture is copied when it can be.** When only the audio or container changes, the video

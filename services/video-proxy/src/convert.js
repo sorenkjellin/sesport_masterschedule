@@ -1,6 +1,6 @@
 // Converts a video to a target picked by the Asset Manager from a profile in Video Profiles
 // (apps/video-assets/src/convert.js): another codec, container, size, scan or audio layout, at the
-// same frame rate (docs/video-convert-plan.md). In and out points are applied in the same pass, as
+// same frame rate or another (docs/video-convert-plan.md). In and out points are applied in the same pass, as
 // in a trim (trim.js), so the result has exactly the frames inFrame..outFrame.
 //
 // A target (the job's TARGET, as JSON):
@@ -12,6 +12,8 @@
 //   audio      null to keep the tracks, or the new tracks' channel counts: [2] is stereo,
 //              [1, 1, 1, 1, 1, 1, 1, 1] is 8 × mono, [] is none. The stereo pair is the clip's first
 //              two channels (a mono clip on both sides); channels past it are silent.
+//   fps        a new frame rate ("50", "30000/1001"), or null to keep it: whole frames are repeated
+//              (or dropped), never interpolated, so the clip keeps its length. Progressive only.
 //   container  'mov' or 'mp4'
 //   label      what it becomes, for the log and the file ("ProRes 422 HQ, .mov")
 'use strict';
@@ -21,11 +23,39 @@ const CONTAINERS = { mov: { ext: '.mov', contentType: 'video/quicktime' }, mp4: 
 // Transfer functions of HDR video (PQ and HLG): converting those needs tone mapping (a later phase).
 const HDR = ['smpte2084', 'arib-std-b67'];
 
+/** "30000/1001" or "50" as a number. */
+function rateOf(text) {
+  const [n, d] = String(text).split('/').map(Number);
+  return n / (d || 1);
+}
+
+/** The frames a conversion writes for count kept frames at fps: as many as last as long at the new rate. */
+function framesWritten(count, fps, target) {
+  return target && target.fps ? Math.max(1, Math.round((count * rateOf(target.fps)) / fps)) : count;
+}
+
+/**
+ * A start timecode (HH:MM:SS:FF, or ; for drop frame) moved to another frame rate: the same
+ * HH:MM:SS, the frames scaled (12 of 24 → 25 of 50). '' for ''.
+ */
+function retime(timecode, fromFps, toFps) {
+  const m = /^(\d\d):(\d\d):(\d\d)[:;.](\d\d)$/.exec(timecode || '');
+  if (!m) return '';
+  const from = Math.round(fromFps);
+  const to = Math.round(toFps);
+  const ff = Math.min(to - 1, Math.floor((Number(m[4]) * to) / from));
+  return `${m[1]}:${m[2]}:${m[3]}:${String(ff).padStart(2, '0')}`;
+}
+
 /** Why a clip cannot be converted yet (in Swedish, for the window), or '' when it can. */
 function unsupported(source, target) {
   if (target.video === 'copy') return '';
   if (HDR.includes(source.colorTransfer)) return 'HDR-klipp kan inte transkoderas än (färgerna skulle bli fel).';
   if (Math.abs(source.rotation) === 90) return 'Stående klipp kan inte transkoderas än.';
+  const interlaced = ['tt', 'tb', 'bb', 'bt'].includes(source.fieldOrder);
+  if (target.fps && (interlaced || target.scan === 'tff' || target.scan === 'bff')) {
+    return 'Bildfrekvensen kan inte ändras på sammanflätade klipp än.';
+  }
   return '';
 }
 
@@ -39,6 +69,8 @@ function videoFilters(source, target) {
     // Interlaced kept interlaced: each field scaled on its own.
     filters.push(`scale=${target.width}:${target.height}:flags=lanczos${interlaced && !target.scan ? ':interl=1' : ''}`, 'setsar=1');
   }
+  // A new frame rate: whole frames repeated or dropped (a phone's variable rate becomes constant).
+  if (target.fps) filters.push(`fps=${target.fps}`);
   if (scan === 'tff' || scan === 'bff') filters.push(`setfield=${scan}`);
   filters.push(`format=${target.video.pixFmt}`);
   return filters;
@@ -116,6 +148,8 @@ function convertArgs(input, output, source, { inFrame, outFrame, target }) {
   if (!(inFrame >= 0) || !(count >= 1)) throw new Error(`no frames between ${inFrame} and ${outFrame}`);
   if (!CONTAINERS[target.container]) throw new Error(`converting to ${target.container} is not supported`);
   const fps = source.rate.fps;
+  const outFps = target.fps ? rateOf(target.fps) : fps;
+  const outCount = framesWritten(count, fps, target);
   const args = ['-hide_banner', '-nostdin', '-y', '-nostats', '-progress', 'pipe:1'];
   if (/^https?:/.test(input)) args.push('-reconnect', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '30', '-rw_timeout', '60000000');
   args.push('-ss', (inFrame / fps).toFixed(6), '-i', input);
@@ -138,15 +172,16 @@ function convertArgs(input, output, source, { inFrame, outFrame, target }) {
   }
   if (audio.filter) filters.push(audio.filter);
   if (filters.length) args.push('-filter_complex', filters.join(';'));
-  args.push('-map', videoMap, ...audio.args, '-map_metadata', '0', '-frames:v', String(count), '-t', (count / fps).toFixed(6));
+  args.push('-map', videoMap, ...audio.args, '-map_metadata', '0', '-frames:v', String(outCount), '-t', (count / fps).toFixed(6));
   if (target.video !== 'copy') {
-    args.push(...encoderArgs(target, interlace, fps));
+    args.push(...encoderArgs(target, interlace, outFps));
     if (interlace) args.push('-field_order', interlace === 'tff' ? 'tt' : 'bb');
   }
-  const timecode = addFrames(source.timecode, inFrame, Math.round(fps));
+  let timecode = addFrames(source.timecode, inFrame, Math.round(fps));
+  if (target.fps && Math.round(outFps) !== Math.round(fps)) timecode = retime(timecode, fps, outFps);
   if (timecode) args.push('-timecode', timecode);
   args.push('-movflags', '+faststart', '-f', target.container, output);
   return args;
 }
 
-module.exports = { CONTAINERS, unsupported, videoFilters, encoderArgs, audioArgs, convertArgs };
+module.exports = { CONTAINERS, rateOf, retime, framesWritten, unsupported, videoFilters, encoderArgs, audioArgs, convertArgs };

@@ -1,7 +1,7 @@
 // Transkodera och Spara… in Inkorg → Visa och ändra valt klipp: converts a clip so that a profile in Video
-// Profiles approves it: another codec, container, size, scan or audio layout, at the same frame
-// rate (phase 1 of docs/video-convert-plan.md). For each profile, a concrete target is picked from
-// the clip's probe results (stored on the file) and the profile's rules (conversionPlan_); the
+// Profiles approves it: another codec, container, size, scan, audio layout or frame rate
+// (docs/video-convert-plan.md; a frame rate by repeating or dropping whole frames). For each
+// profile, a concrete target is picked from the clip's probe results (stored on the file) and the profile's rules (conversionPlan_); the
 // window lists them, and the video-proxy job converts the clip as it trims one (with the in and
 // out points, if set), into a new clip next to the original ("…-TRANSCODE.mp4", "…-TRIM-TRANSCODE.mov").
 //
@@ -40,6 +40,19 @@ const READ_BYTES_PER_SECOND = 60e6;
 // The longest a conversion may take: the job stops after 3 hours.
 const CONVERT_MAX_MINUTES = 150;
 const RATE_1080 = 1920 * 1080;
+// The frame rates a clip can be converted to (as the probe writes them), when a profile wants another.
+const FRAME_RATES = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 100, 119.88, 120];
+
+/** A frame rate as written for people: 23,976, 50. */
+function fpsText_(fps) {
+  return String(fps).replace('.', ',');
+}
+
+/** A frame rate as ffmpeg takes it: 29.97 → "30000/1001", 50 → "50". */
+function fpsRatio_(fps) {
+  const ntsc = { 23.976: '24000/1001', 29.97: '30000/1001', 59.94: '60000/1001', 119.88: '120000/1001' }[fps];
+  return ntsc || String(fps);
+}
 
 /** "ProRes …" family of a probe codec name, for the quality guard and the container. */
 function codecFamily_(codec) {
@@ -121,9 +134,22 @@ function conversionPlan_(clip, profiles, p, sizeBytes) {
   const changes = [];
   const warnings = [];
 
-  // Frame rate: not yet (phase 2).
+  // Frame rate: kept, or changed by repeating (or dropping) whole frames: no interpolation, so no
+  // artefacts and the same length; motion can hitch slightly on pans (one frame held a little longer
+  // now and then). Up to the highest allowed rate at or above the clip's (23.976 → 50, not 25:
+  // smaller hitches), else down to the highest below it.
+  let rate = null;
   if (!allows('frame rate', clip.fps)) {
-    return no(`Bildfrekvensen ${String(clip.fps).replace('.', ',')} kan inte ändras än (profilen vill ha ${ruleShown('frame rate')}).`);
+    const allowed = FRAME_RATES.filter(function (r) { return allows('frame rate', r); });
+    if (!clip.fps || !allowed.length) {
+      return no(`Bildfrekvensen ${fpsText_(clip.fps)} kan inte bli ${ruleShown('frame rate')}.`);
+    }
+    const up = allowed.filter(function (r) { return r >= clip.fps - 0.01; });
+    rate = Math.max.apply(null, up.length ? up : allowed);
+    changes.push(`${fpsText_(clip.fps)} → ${fpsText_(rate)} fps`);
+    warnings.push(rate > clip.fps
+      ? 'Bildfrekvensen ändras genom att bilder upprepas: samma längd och inga artefakter, men rörelser kan rycka lite i panoreringar.'
+      : 'Bildfrekvensen sänks genom att bilder hoppas över: rörelser kan rycka lite.');
   }
 
   // Size: kept, or an allowed size with the same aspect ratio.
@@ -158,8 +184,12 @@ function conversionPlan_(clip, profiles, p, sizeBytes) {
     else if (!interlaced && allows('scan', 'Interlaced TFF')) scan = 'tff';
     else if (!interlaced && allows('scan', 'Interlaced BFF')) scan = 'bff';
     else return no(`${clip.scan || 'Okänd'} scan kan inte bli ${ruleShown('scan')}.`);
+
     changes.push(`${clip.scan} → ${{ progressive: 'Progressive', tff: 'Interlaced TFF', bff: 'Interlaced BFF' }[scan]}`);
     if (scan === 'progressive') warnings.push('Klippet avflätas: varannan rörelsefas går förlorad.');
+  }
+  if (rate !== null && (/^Interlaced/i.test(clip.scan) || scan === 'tff' || scan === 'bff')) {
+    return no('Bildfrekvensen kan inte ändras på sammanflätade klipp än.');
   }
 
   // Alpha: kept if allowed, else dropped; a clip without alpha cannot get one.
@@ -185,11 +215,11 @@ function conversionPlan_(clip, profiles, p, sizeBytes) {
   }
 
   // The video: as it is when nothing about it has to change, else the first codec that fits.
-  const fps = clip.fps;
+  const fps = rate || clip.fps; // the new clip's
   let video = 'copy';
   let label = clip.codec;
   let videoMbit = clip.mbit || 0;
-  const pictureKept = width === clip.width && height === clip.height && !scan && alpha === clip.alpha;
+  const pictureKept = width === clip.width && height === clip.height && !scan && !rate && alpha === clip.alpha;
   if (!(pictureKept && allows('codec', clip.codec) && allows('bit depth', clip.depth) && allows('mbit', clip.mbit))) {
     const family = codecFamily_(clip.codec);
     // The clip's own codec first, then its family's, then the rest.
@@ -234,8 +264,8 @@ function conversionPlan_(clip, profiles, p, sizeBytes) {
     if (c.label !== clip.codec) changes.unshift(`${clip.codec} → ${c.label}`);
     else changes.unshift(`${c.label} kodas om`);
     // Too little to work with: bits per pixel per frame, weighed by the codec.
-    if (clip.mbit && clip.width && clip.height && fps) {
-      const bpp = (clip.mbit * 1e6) / (clip.width * clip.height * fps) * codecEfficiency_(clip.codec);
+    if (clip.mbit && clip.width && clip.height && clip.fps) {
+      const bpp = (clip.mbit * 1e6) / (clip.width * clip.height * clip.fps) * codecEfficiency_(clip.codec);
       if (bpp < QUALITY.refuse) {
         return no(`Klippet är för hårt komprimerat (${String(clip.mbit).replace('.', ',')} Mbit/s) för att bli ${c.label}.`);
       }
@@ -270,6 +300,7 @@ function conversionPlan_(clip, profiles, p, sizeBytes) {
     name: p.name, ok: true, label: label + ', ' + ext, changes: changes, warnings: warnings,
     target: { video: video, width: width !== clip.width || height !== clip.height ? width : null,
               height: width !== clip.width || height !== clip.height ? height : null, scan: scan, audio: audio,
+              fps: rate === null ? null : fpsRatio_(rate),
               container: container, label: label + ', ' + ext },
     gb: Math.round(gb * 10) / 10, minutes: Math.round(minutes),
     min: typeof (rule('duration', 'min') || [])[0] === 'number' ? rule('duration', 'min')[0] : null,

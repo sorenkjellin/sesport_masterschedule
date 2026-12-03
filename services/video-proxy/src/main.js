@@ -38,7 +38,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { makeProxy, runCommand, countArgs } = require('./proxy');
 const { describeForTrim, formatOf, trimArgs, INTRA } = require('./trim');
-const { CONTAINERS, unsupported, convertArgs } = require('./convert');
+const { CONTAINERS, unsupported, convertArgs, framesWritten } = require('./convert');
 const { googleApi, driveRelay } = require('./google');
 const { normaliseImages } = require('./images');
 
@@ -177,8 +177,10 @@ async function trim({ fileId, bucket, object, inFrame, outFrame, trimmed = true,
       : trimArgs(relayed.url, output, original, { inFrame, outFrame, format }), { onStdout: read });
     await progress.flush();
     const made = JSON.parse(await exec('ffprobe', countArgs(output))).streams[0] || {};
-    if (Number(made.nb_read_packets) !== count) {
-      throw new Error(`the new clip has ${made.nb_read_packets} frames, not ${count}; nothing was saved`);
+    // At a new frame rate, the last frame may land either side of the end.
+    const expected = framesWritten(count, original.rate.fps, target);
+    if (Math.abs(Number(made.nb_read_packets) - expected) > (target && target.fps ? 1 : 0)) {
+      throw new Error(`the new clip has ${made.nb_read_packets} frames, not ${expected}; nothing was saved`);
     }
     await status({ state: 'working', action, step: 'upload', percent: 0 });
     const parent = (file.parents || [])[0];
@@ -209,7 +211,7 @@ async function trim({ fileId, bucket, object, inFrame, outFrame, trimmed = true,
     } catch (e) {
       console.warn(`Saved, but the new clip's proxy was not made (Video Inbox makes it): ${e.message}`);
     }
-    const done = { state: 'done', action, id: created.id, name, frames: count, seconds: Math.floor(seconds + 1e-6) };
+    const done = { state: 'done', action, id: created.id, name, frames: Number(made.nb_read_packets) || expected, seconds: Math.floor(seconds + 1e-6) };
     await status(done);
     return done;
   } catch (e) {

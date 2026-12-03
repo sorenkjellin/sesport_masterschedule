@@ -188,6 +188,17 @@ Use clips you can spare, and at least one profile the clip fails only on codec o
       it is trimmed.
 - [ ] ⏸ **67. A converted clip sent to playout** (when DMC is staffed). *Expect:* DMC accepts it.
 
+#### A new frame rate (frames repeated)
+
+- [ ] **75. A 23.976 clip to a 50 fps profile** (e.g. Krantz2). *Expect:* the profile lists
+      "23,976 → 50 fps" and the warning that frames are repeated; the new clip
+      "…-TRANSCODE.mp4" probes as 50 fps, has the same duration, and plays in sync.
+- [ ] **76. With in and out points.** *Expect:* the new clip starts and ends on the frames you
+      chose (allow one 50p frame either side).
+- [ ] **77. A phone clip at 29.97 or 30.** *Expect:* 50 fps, the same length, sound in sync.
+- [ ] **78. An interlaced clip to another frame rate.** *Expect:* refused: "Bildfrekvensen kan
+      inte ändras på sammanflätade klipp än."
+
 ## Bilder → Lista bilder i Google Drive
 
 - [x] **68. List the images.** *Expect:* "Image Assets" fills with every image in the Images

@@ -1,6 +1,7 @@
 # Plan: converting inbox clips to fit a profile
 
-Status: phase 1 built (apps/video-assets/src/convert.js, services/video-proxy/src/convert.js).
+Status: phase 1 built (apps/video-assets/src/convert.js, services/video-proxy/src/convert.js);
+phase 2's frame rate change built (by repeating frames); HDR and portrait clips still to do.
 
 A clip in Video Inbox that no profile approves can be converted so that one does: a different
 codec, container, size or audio layout, and later a different frame rate. It builds on the trim
@@ -33,7 +34,7 @@ For each profile, from the clip's probe results (stored on the file) and the pro
 |---|---|
 | Codec | The clip's own codec if the profile allows it; else the first the job can write that the rule allows, in the order ProRes 422 HQ, ProRes 422, ProRes 422 LT, ProRes 4444, H.264 High, H.264 Main, H.265 Main, H.265 Main 10 (alpha prefers ProRes 4444). Also checked against Bit depth and Alpha. |
 | Width, Height | The clip's size if allowed; else the allowed size with the same aspect ratio (a 3840×2160 clip to 1920×1080). Another aspect ratio: not offered. |
-| Frame rate | Must already be allowed (phase 1). |
+| Frame rate | The clip's if allowed; else the highest allowed rate at or above it (23.976 → 50 when 25 and 50 are allowed: smaller hitches than 25), else the highest below it. Whole frames are repeated (or dropped): see phase 2. Not for interlaced clips or targets. |
 | Scan | Interlaced → progressive: deinterlaced at the same frame rate. Progressive → interlaced: flagged as interlaced (as PsF). TFF ↔ BFF: not offered. |
 | Mbit | H.264/H.265: the clip's bitrate, moved into the profile's range (90 % of Max, 110 % of Min). ProRes: its bitrate follows from flavour, size and frame rate (Apple's figures); a flavour outside the range is skipped. |
 | Audio | The clip's layout if allowed (copied when the container takes it). Else the first allowed of stereo, 2 × mono, 4 × mono, 8 × mono, mono, none. The stereo pair is the clip's first two channels (a mono clip on both sides); further tracks are silent. Audio is 48 kHz: 24-bit PCM in .mov, AAC in .mp4. |
@@ -82,15 +83,21 @@ In Inkorg → Visa och ändra valt klipp, next to Spara:
 1. **Container and codec** (this phase): MXF → MOV everywhere; ProRes, H.264 and H.265 out;
    scaling to the same aspect ratio; deinterlacing at the same frame rate; audio layouts; the
    quality guard; the window.
-2. **Frame rate, and phone clips.** The usual case is 30 (or 29.97) fps from a phone, to 50:
-   - phones record at a *variable* frame rate around 30: made constant first;
-   - 30 → 50 is 5 frames for every 3. Three ways, to be tried on real clips before choosing:
-     repeat frames (fast, judders on pans), blend neighbouring frames (`framerate`, smooth but
-     ghosting), or motion interpolation (`minterpolate`, smoothest, with artefacts on fast sport,
-     and slow: perhaps 2–6 frames a second at 1080p, so minutes for a one-minute clip). Maybe all
-     three, picked in the window, with a few seconds' preview of each;
-   - HDR → SDR (Rec. 709), and portrait clips (pillarboxed onto 16:9, or not offered);
-   - in and out points are in the clip's own frames and converted to time.
+2. **Frame rate, and phone clips.**
+   - **Frame rate: built.** Whole frames are repeated (ffmpeg's `fps` filter), or dropped when
+     going down. Decided 2026-12-03 after comparing four methods on a supplier's 23.976 clip
+     (Krantz2.mp4, a handheld stretch and the stretch with the most motion):
+     - repeating frames: clean, the same length, a slight hitch now and then on pans. **Chosen.**
+     - speeding 23.976 up to 25 and showing each frame twice: also clean, but 4.1 % shorter and
+       the sound processed;
+     - blending neighbouring frames: ghosting;
+     - motion interpolation (`minterpolate`): far too slow to render.
+   - A phone's variable frame rate becomes constant by the same filter.
+   - In and out points are in the clip's own frames; the new clip has as many frames at the new
+     rate as last as long (240 at 23.976 → 500 at 50), and its start timecode keeps its
+     HH:MM:SS with the frames scaled.
+   - Still to do: HDR → SDR (Rec. 709), and portrait clips (pillarboxed onto 16:9, or not
+     offered); interlaced clips at another rate.
 3. **Later, if wanted:** converting several clips at once from the sheet; a Cloud Storage volume
    for clips over 24 GB; loudness (EBU R128) if a profile asks for it.
 
