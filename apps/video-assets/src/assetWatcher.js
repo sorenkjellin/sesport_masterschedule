@@ -65,6 +65,12 @@ function runWatcher_() {
   } catch (e) {
     console.log('No mails about new clips: ' + e.message);
   }
+  // Likewise whoever started Bilder → Normalisera bilder (images.js).
+  try {
+    mailFinishedImageJobs_();
+  } catch (e) {
+    console.log('No mails about normalised images: ' + e.message);
+  }
   // Probe results arrive after the tab was rebuilt (the job writes them), so a run that did not just
   // rebuild it validates, when something changed; a rebuild validates by itself.
   if (!watched.length) {

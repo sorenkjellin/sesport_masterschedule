@@ -17,6 +17,9 @@
 //   or 'convert', step, and when done the new clip's id and name. Nothing writes MXF: an MXF
 //   trimmed is written as a .mov.
 //
+// images: normalises the images in FOLDER_ID to 1920 × 1080 or 720 × 1080 in place (images.js);
+//   its status goes to OBJECT.json.
+//
 // The bucket's lifecycle rule deletes everything in it after 30 days.
 //
 // When SPREADSHEET_ID is set, the clip's "Ready for edit" cell in Video Inbox follows along (as the
@@ -25,7 +28,7 @@
 // listed yet) is skipped.
 //
 // Settings (environment variables): BUCKET and SPREADSHEET_ID (set when deploying), SHEET_NAME
-// (default Video Inbox), MODE, FILE_ID, OBJECT,
+// (default Video Inbox), MODE, FILE_ID (FOLDER_ID for images), OBJECT,
 // REQUESTED_BY, and for trim IN_FRAME, OUT_FRAME, TRIMMED, EXPECTED_MD5 and TARGET (optional), and
 // RUN_ID, written in the status so the window knows it is this run's (set per run), FONT_FILE (set
 // in the Dockerfile).
@@ -37,6 +40,7 @@ const { makeProxy, runCommand, countArgs } = require('./proxy');
 const { describeForTrim, formatOf, trimArgs, INTRA } = require('./trim');
 const { CONTAINERS, unsupported, convertArgs } = require('./convert');
 const { googleApi, driveRelay } = require('./google');
+const { normaliseImages } = require('./images');
 
 const PROGRESS_EVERY_MS = 10000;
 const CONTENT_TYPES = { mov: 'video/quicktime', mp4: 'video/mp4' };
@@ -228,10 +232,16 @@ async function failed(status, action, e) {
 
 async function main(env) {
   const mode = env.MODE || 'proxy';
-  const needs = { proxy: ['BUCKET', 'FILE_ID', 'OBJECT'], trim: ['BUCKET', 'FILE_ID', 'OBJECT', 'IN_FRAME', 'OUT_FRAME', 'EXPECTED_MD5'] }[mode];
+  const needs = { proxy: ['BUCKET', 'FILE_ID', 'OBJECT'], images: ['BUCKET', 'FOLDER_ID', 'OBJECT'], trim: ['BUCKET', 'FILE_ID', 'OBJECT', 'IN_FRAME', 'OUT_FRAME', 'EXPECTED_MD5'] }[mode];
   if (!needs) throw new Error('Unknown MODE: ' + mode);
   const missing = needs.filter((k) => !env[k]);
   if (missing.length) throw new Error('Not set: ' + missing.join(', '));
+  if (mode === 'images') {
+    console.log(`images in ${env.FOLDER_ID} (status gs://${env.BUCKET}/${env.OBJECT}.json), requested by ${env.REQUESTED_BY || 'unknown'}`);
+    await normaliseImages({ folderId: env.FOLDER_ID, bucket: env.BUCKET, object: env.OBJECT, runId: env.RUN_ID },
+      { api: googleApi(), run: runCommand });
+    return;
+  }
   console.log(`${mode} of ${env.FILE_ID} (status gs://${env.BUCKET}/${env.OBJECT}.json), requested by ${env.REQUESTED_BY || 'unknown'}`);
   const args = { fileId: env.FILE_ID, bucket: env.BUCKET, object: env.OBJECT, requestedBy: env.REQUESTED_BY,
     expectedMd5: env.EXPECTED_MD5, inFrame: Number(env.IN_FRAME), outFrame: Number(env.OUT_FRAME), runId: env.RUN_ID,

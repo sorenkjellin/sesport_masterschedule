@@ -35,6 +35,7 @@ function onOpen() {
 
   SpreadsheetApp.getUi().createMenu('Bilder')
     .addItem('Lista bilder i Google Drive', 'listDriveImages')
+    .addItem('Normalisera bilder', 'normaliseImages')
     .addToUi();
 }
 

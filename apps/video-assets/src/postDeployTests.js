@@ -164,6 +164,9 @@ function runPostDeployTests() {
       const found = DriveApp.getFolderById(requiredProperty_('WATCH_FOLDER_ID')).getFoldersByName('Video');
       if (found.hasNext()) folders.push(found.next());
     } catch (e) { /* reported by "Drive: watched asset folder" */ }
+    try {
+      folders.push(DriveApp.getFolderById(requiredProperty_('IMAGES_FOLDER_ID'))); // Bilder → Normalisera bilder
+    } catch (e) { /* reported with the Script Properties */ }
     const unchecked = [];
     if (account) {
       // Editor of this spreadsheet: the job writes Ready for edit in Video Inbox.
@@ -182,8 +185,10 @@ function runPostDeployTests() {
           unchecked.push(`sharing of "${f.getName()}" not checked`);
           return;
         }
-        // Editor (Contributor in a shared drive): a trim uploads a new version of the clip.
-        if (driveRoleRank_(role) < driveRoleRank_('writer')) problems.push(`"${f.getName()}" is not shared with ${account} as Editor (trims upload new versions)`);
+        // Editor (Contributor in a shared drive): the job saves new clips, and overwrites normalised images.
+        if (driveRoleRank_(role) < driveRoleRank_('writer')) {
+          problems.push(`"${f.getName()}" is not shared with ${account} as Editor (it saves new clips and normalised images there)`);
+        }
       });
     } else {
       unchecked.push('sharing not checked (the job has no service account of its own)');

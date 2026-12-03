@@ -176,9 +176,10 @@ All in the Cloud project of the DMC and probe jobs (DMC_GCP_PROJECT), in the com
      --member serviceAccount:video-proxy@PROJECT.iam.gserviceaccount.com --role roles/storage.objectAdmin
    ```
 
-   In Drive, share **the Video folder** (VIDEO_FOLDER_ID) and **Inbox/Video** with
-   `video-proxy@PROJECT.iam.gserviceaccount.com` as **Editor** (Contributor in a shared drive),
-   so that it can save new clips in the inbox. Share **the Asset Manager spreadsheet** with it as
+   In Drive, share **the Video folder** (VIDEO_FOLDER_ID), **Inbox/Video** and **the Images
+   folder** (IMAGES_FOLDER_ID) with `video-proxy@PROJECT.iam.gserviceaccount.com` as **Editor**
+   (Contributor in a shared drive), so that it can save new clips in the inbox and overwrite
+   normalised images. Share **the Asset Manager spreadsheet** with it as
    **Editor** too: the job writes Ready for edit.
 
 3. **The account the links are signed with, and its key.** Let it read the bucket, and nothing else:
@@ -229,6 +230,17 @@ All in the Cloud project of the DMC and probe jobs (DMC_GCP_PROJECT), in the com
 gcloud storage hmac update OLD_ACCESS_ID --deactivate --project PROJECT
 gcloud storage hmac delete OLD_ACCESS_ID --project PROJECT
 ```
+
+## Bilder → Normalisera bilder
+
+The same job, in MODE images (services/video-proxy/src/images.js), scales every image in the
+Images folder and its subfolders to what the graphics use: landscape to exactly 1920 × 1080,
+portrait to exactly 720 × 1080, stretched if it has another shape. Square images, images already
+that size, rotated phone photos and formats other than PNG and JPEG are left alone. Each image is
+overwritten in place (same file, name and format) and its earlier versions are deleted, so the
+original cannot be restored. The Asset Manager asks first, listing what will change; the watcher
+mails the person who started it when it is done and rebuilds Image Assets. Elmo gets the new
+images when the master schedule's Lista bilder and Ladda upp run.
 
 ## When something goes wrong
 

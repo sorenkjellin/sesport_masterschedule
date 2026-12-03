@@ -83,6 +83,7 @@ const SHARED = {
   'spreadsheet-id': [...sharedWith('writer'), ...sharedWith('writer', PROBE_SA), ...sharedWith('writer', PROXY_SA)],
   VID: [...sharedWith('reader'), ...sharedWith('writer', PROBE_SA), ...sharedWith('writer', PROXY_SA)], // the probe job stores results there; trims
   INBOXVIDEO: [...sharedWith('writer', PROBE_SA), ...sharedWith('writer', PROXY_SA)], // the probe job stores results on the files; trims
+  PRODIMAGES: sharedWith('writer', PROXY_SA), // Normalisera bilder
 };
 
 
@@ -1448,7 +1449,7 @@ test('a watcher run while a move is in progress is skipped, and the next one cat
 test('runPostDeployTests: the proxy checks name the job, the bucket and what its account can read', () => {
   const gas = liveProject();
   gas.runPostDeployTests();
-  assert.ok(gas.fakes.logs.some((l) => /^PASS +Video proxy: Cloud Run job +video-proxy in sesport\/europe-north1 writes to gs:\/\/proxies-bucket; you may start it; video-proxy@sesport\.iam\.gserviceaccount\.com can edit this spreadsheet, "Video" and "Video"; never run$/.test(l)),
+  assert.ok(gas.fakes.logs.some((l) => /^PASS +Video proxy: Cloud Run job +video-proxy in sesport\/europe-north1 writes to gs:\/\/proxies-bucket; you may start it; video-proxy@sesport\.iam\.gserviceaccount\.com can edit this spreadsheet, "Video" and "Video" and "Images"; never run$/.test(l)),
     gas.fakes.logs.join('\n'));
   assert.ok(gas.fakes.logs.some((l) => /^PASS +Video proxy: signing key +links to gs:\/\/proxies-bucket are signed and accepted$/.test(l)));
 });
@@ -1474,7 +1475,7 @@ test('runPostDeployTests: the proxy checks fail on a wrong key, another bucket, 
 
   const viewer = liveProject({ sharing: Object.assign({}, SHARED, { INBOXVIDEO: [...sharedWith('writer', PROBE_SA), ...sharedWith('reader', PROXY_SA)] }) });
   assert.throws(() => viewer.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);
-  assert.ok(viewer.fakes.logs.some((l) => l.includes(`"Video" is not shared with ${PROXY_SA} as Editor (trims upload new versions)`)), 'Viewer is not enough for trims');
+  assert.ok(viewer.fakes.logs.some((l) => l.includes(`"Video" is not shared with ${PROXY_SA} as Editor (it saves new clips and normalised images there)`)), 'Viewer is not enough for trims');
 });
 
 test('listDriveImages lists the Images folder with sizes, aspect and path, and replaces old rows', () => {

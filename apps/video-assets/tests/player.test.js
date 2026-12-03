@@ -472,3 +472,68 @@ test('a new clip that failed, or whose job died, is mailed about too; another ru
   assert.equal(died.gas.mailFinishedNewClips_(), 1);
   assert.match(died.gas.fakes.mail[0].body, /avbröts/);
 });
+
+// --- Bilder → Normalisera bilder ------------------------------------------------------------------
+
+function normalising({ answer = 'YES', status = () => null } = {}) {
+  const imageFolder = {
+    IMG: [
+      { id: 'L', name: 'wide.png', mimeType: 'image/png', modifiedTime: '2026-12-01T10:00:00Z', size: '1', imageMediaMetadata: { width: 1000, height: 800 } },
+      { id: 'P', name: 'tall.jpg', mimeType: 'image/jpeg', modifiedTime: '2026-12-01T10:00:00Z', size: '1', imageMediaMetadata: { width: 600, height: 900 } },
+      { id: 'OK', name: 'ok.png', mimeType: 'image/png', modifiedTime: '2026-12-01T10:00:00Z', size: '1', imageMediaMetadata: { width: 1920, height: 1080 } },
+      { id: 'SQ', name: 'sq.png', mimeType: 'image/png', modifiedTime: '2026-12-01T10:00:00Z', size: '1', imageMediaMetadata: { width: 500, height: 500 } },
+      { id: 'R', name: 'photo.jpg', mimeType: 'image/jpeg', modifiedTime: '2026-12-01T10:00:00Z', size: '1', imageMediaMetadata: { width: 4000, height: 3000, rotation: 1 } },
+      { id: 'S', name: 'logo.svg', mimeType: 'image/svg+xml', modifiedTime: '2026-12-01T10:00:00Z', size: '1' },
+    ],
+  };
+  const p = project({ props: Object.assign({ IMAGES_FOLDER_ID: 'IMG' }, PROPS),
+    fetch: (url) => (url.includes('/images/normalise') ? (status() ? { code: 200, body: status() } : { code: 404, body: '<Error><Code>NoSuchKey</Code></Error>' }) : { code: 404, body: '' }) });
+  p.gas.Drive.Files.list = (args) => ({ files: imageFolder[/'([^']+)' in parents/.exec(args.q)[1]] || [] });
+  const ui = p.gas.SpreadsheetApp.getUi();
+  ui.ButtonSet.YES_NO = 'YES_NO';
+  ui.Button = { YES: 'YES', NO: 'NO' };
+  ui.alert = (title, text) => { p.alerts.push({ title, text }); return answer; };
+  return p;
+}
+
+test('Normalisera bilder says what will change and what is left alone, and starts the job when asked to', () => {
+  const { gas, alerts, started } = normalising();
+  gas.normaliseImages();
+  assert.equal(alerts[0].title, 'Normalisera 2 bilder?');
+  assert.match(alerts[0].text, /^1 liggande blir 1920 × 1080 och 1 stående blir 720 × 1080/);
+  assert.match(alerts[0].text, /originalen går inte att få tillbaka/);
+  assert.match(alerts[0].text, /Lämnas som de är: 1 kvadratiska, 1 roterade foton, 1 i andra format än PNG och JPEG\./);
+  const env = envOf(started[0]);
+  assert.deepEqual([env.MODE, env.FOLDER_ID, env.OBJECT], ['images', 'IMG', 'images/normalise']);
+  const jobs = JSON.parse(gas.fakes.properties.getProperty('IMAGE_NORMALISE_JOBS'));
+  assert.deepEqual(jobs.map((j) => [j.run, j.by]), [[env.RUN_ID, 'user@example.com']]);
+
+  const no = normalising({ answer: 'NO' });
+  no.gas.normaliseImages();
+  assert.equal(no.started.length, 0, 'not started when the answer is no');
+});
+
+test('Normalisera bilder is refused while a run is working', () => {
+  const { gas, started } = normalising({ status: () => ({ state: 'working', run: 'x', updated: fresh() }) });
+  assert.throws(() => gas.normaliseImages(), /normaliseras redan/);
+  assert.equal(started.length, 0);
+});
+
+test('whoever started Normalisera bilder is mailed when it is done, with what failed', () => {
+  let status = null;
+  const p = normalising({ status: () => status });
+  p.gas.normaliseImages();
+  const run = envOf(p.started[0]).RUN_ID;
+  assert.equal(p.gas.mailFinishedImageJobs_(), 0, 'no status yet');
+  status = { state: 'working', run, total: 2, done: 1, changed: [], failed: [], updated: fresh() };
+  assert.equal(p.gas.mailFinishedImageJobs_(), 0, 'working');
+  status = { state: 'done', run, total: 2, done: 2, changed: ['wide.png'], failed: [{ name: 'tall.jpg', message: 'ffmpeg failed' }], updated: fresh() };
+  assert.equal(p.gas.mailFinishedImageJobs_(), 1);
+  const [mail] = p.gas.fakes.mail;
+  assert.equal(mail.to, 'user@example.com');
+  assert.equal(mail.subject, 'Bilderna är normaliserade, 1 misslyckades');
+  assert.match(mail.body, /1 av 2 bilder har nu 1920 × 1080 eller 720 × 1080/);
+  assert.match(mail.body, /tall\.jpg: ffmpeg failed/);
+  assert.deepEqual(JSON.parse(p.gas.fakes.properties.getProperty('IMAGE_NORMALISE_JOBS')), []);
+  assert.ok(p.gas.SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Image Assets'), 'Image Assets rebuilt');
+});

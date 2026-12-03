@@ -185,7 +185,53 @@ function googleApi(options = {}) {
     }
   }
 
-  return { token, uploadFile, writeJson, readJson, getFile, createFile, freeName, sheetRow };
+  /** The files and folders directly in a folder (not trashed), with what the image job needs. */
+  async function listChildren(folderId) {
+    const files = [];
+    let pageToken = '';
+    do {
+      const q = `'${folderId}' in parents and trashed = false`;
+      const res = await call(DRIVE.slice(0, -1) + '?supportsAllDrives=true&includeItemsFromAllDrives=true&corpora=allDrives&pageSize=1000' +
+        '&fields=' + encodeURIComponent('nextPageToken,files(id,name,mimeType,imageMediaMetadata(width,height,rotation))') +
+        '&q=' + encodeURIComponent(q) + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''));
+      const page = await res.json();
+      files.push(...(page.files || []));
+      pageToken = page.nextPageToken || '';
+    } while (pageToken);
+    return files;
+  }
+
+  /** Saves a Drive file's content to a local path. */
+  async function download(fileId, path) {
+    const res = await call(driveDownloadUrl(fileId));
+    fs.writeFileSync(path, Buffer.from(await res.arrayBuffer()));
+  }
+
+  /** Replaces a Drive file's content with a local file (a new version of the same file). */
+  async function replaceContent(fileId, path, contentType) {
+    await call(DRIVE_UPLOAD + encodeURIComponent(fileId) + '?uploadType=media&supportsAllDrives=true&fields=id', {
+      method: 'PATCH', headers: { 'Content-Type': contentType }, body: fs.readFileSync(path),
+    });
+  }
+
+  /** Deletes every version of a Drive file but the current one. Returns how many could not be deleted. */
+  async function deleteOldRevisions(fileId) {
+    const base = DRIVE + encodeURIComponent(fileId) + '/revisions';
+    const revisions = (await (await call(base + '?fields=revisions(id)&pageSize=1000')).json()).revisions || [];
+    let kept = 0;
+    for (const r of revisions.slice(0, -1)) {
+      try {
+        await call(base + '/' + encodeURIComponent(r.id), { method: 'DELETE' });
+      } catch (e) {
+        kept++;
+        console.error(`Version ${r.id} of ${fileId} not deleted: ${e.message}`);
+      }
+    }
+    return kept;
+  }
+
+  return { token, uploadFile, writeJson, readJson, getFile, createFile, freeName, sheetRow,
+    listChildren, download, replaceContent, deleteOldRevisions };
 }
 
 /** 1 -> "A", 27 -> "AA" */
