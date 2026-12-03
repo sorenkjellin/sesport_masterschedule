@@ -188,6 +188,17 @@ Use clips you can spare, and at least one profile the clip fails only on codec o
       it is trimmed.
 - [ ] ⏸ **67. A converted clip sent to playout** (when DMC is staffed). *Expect:* DMC accepts it.
 
+## Bilder → Lista bilder i Google Drive
+
+- [ ] **68. List the images.** *Expect:* "Image Assets" fills with every image in the Images
+      folder and its subfolders, sorted by Path; the toast says "Listade n bilder från Drive"; the
+      count matches the master schedule's "Elmo images" (excluding its "Missing in Drive" rows).
+- [ ] **69. Width, Height, Aspect.** *Expect:* right for a 16:9 image (1920, 1080, 16:9), a 2:3
+      EPG image (2:3), and a phone photo taken upright (portrait, not swapped). An image a pixel
+      off (1920 × 1081) shows 1.78, not 16:9. An SVG has none.
+- [ ] **70. Run it again** after deleting or moving an image in Drive. *Expect:* its row goes or
+      moves; no stale rows are left at the bottom. The Drive modified cell opens the image.
+
 ## Other users 👥
 
 - [ ] **27. A colleague picks a folder in Action.** *Expect:* the move works (it runs with the

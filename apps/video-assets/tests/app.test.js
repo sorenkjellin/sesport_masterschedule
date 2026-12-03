@@ -1476,3 +1476,48 @@ test('runPostDeployTests: the proxy checks fail on a wrong key, another bucket, 
   assert.throws(() => viewer.runPostDeployTests(), /Post-deploy tests failed: Video proxy: Cloud Run job$/);
   assert.ok(viewer.fakes.logs.some((l) => l.includes(`"Video" is not shared with ${PROXY_SA} as Editor (trims upload new versions)`)), 'Viewer is not enough for trims');
 });
+
+test('listDriveImages lists the Images folder with sizes, aspect and path, and replaces old rows', () => {
+  const folders = {
+    img: [
+      { id: 'sub', name: 'Genre', mimeType: 'application/vnd.google-apps.folder' },
+      { id: 'a', name: 'Logo.png', mimeType: 'image/png', modifiedTime: '2026-12-01T10:00:00Z', size: '2048',
+        imageMediaMetadata: { width: 1920, height: 1080 } },
+      { id: 'n', name: 'notes.txt', mimeType: 'text/plain', modifiedTime: '2026-12-01T10:00:00Z', size: '5' },
+    ],
+    sub: [
+      { id: 'b', name: 'Handboll.jpg', mimeType: 'image/jpeg', modifiedTime: '2026-12-02T10:00:00Z', size: '999',
+        imageMediaMetadata: { width: 3000, height: 2000, rotation: 1 } },
+      { id: 'c', name: 'Wide.svg', mimeType: 'image/svg+xml', modifiedTime: '2026-12-02T11:00:00Z', size: '10' },
+    ],
+  };
+  const lists = [];
+  const sheet = new FakeSheet('Image Assets', [IMAGE_HEADERS_T, ['old', 'Old.png', 'x', 1, 1, 1, '1:1', 'Old.png'],
+    ['old2', 'Old2.png', 'x', 1, 1, 1, '1:1', 'Old2.png'], ['old3', 'Old3.png', 'x', 1, 1, 1, '1:1', 'Old3.png']]);
+  const gas = load(FILES, {
+    spreadsheet: fakeSpreadsheet([sheet]),
+    properties: { IMAGES_FOLDER_ID: 'img' },
+    globals: { Drive: { Files: { list(args) {
+      lists.push(args);
+      return { files: folders[/'([^']+)' in parents/.exec(args.q)[1]] };
+    } } } },
+  });
+  gas.listDriveImages();
+  assert.deepEqual(plain(sheet.data.filter((r) => r.some((v) => v !== ''))), [
+    IMAGE_HEADERS_T,
+    ['b', 'Handboll.jpg', '2026-12-02T10:00:00.000Z', 999, 2000, 3000, '2:3', 'Genre/Handboll.jpg'],
+    ['c', 'Wide.svg', '2026-12-02T11:00:00.000Z', 10, '', '', '', 'Genre/Wide.svg'],
+    ['a', 'Logo.png', '2026-12-01T10:00:00.000Z', 2048, 1920, 1080, '16:9', 'Logo.png'],
+  ]);
+  assert.equal(lists.length, 2);
+  assert.equal(sheet.links.get('1,2'), 'https://drive.google.com/file/d/b/view');
+  assert.equal(gas.imageAspect_(1998, 1080), '1.85');
+  assert.equal(gas.imageAspect_(1920, 1081), '1.78'); // not rounded to 16:9
+  assert.equal(gas.imageAspect_(1080, 1620), '2:3');
+  assert.equal(gas.imageAspect_(2400, 1000), '12:5');
+  assert.equal(gas.imageAspect_(2560, 1080), '2.37'); // 64:27
+  assert.equal(gas.imageAspect_(4800, 2000), '12:5');
+  assert.equal(gas.imageAspect_(3000, 1250), '12:5');
+  assert.equal(gas.imageAspect_(1201, 500), '2.4');
+});
+const IMAGE_HEADERS_T = ['Drive file ID', 'Name', 'Drive modified', 'Size', 'Width', 'Height', 'Aspect', 'Path'];
