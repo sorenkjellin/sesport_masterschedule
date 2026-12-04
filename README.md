@@ -34,6 +34,8 @@ docs/                    setup guides: dmc-transfer, media-probe, video-validati
                          video-convert-plan (converting to a profile, in phases); ingest-api-plan
                          (suppliers delivering videos by API) and ingest-api/ (its OpenAPI file and
                          the guide for suppliers)
+services/ingest-api/     Cloud Run service and job: suppliers deliver videos with metadata into Inbox/Video
+                         (docs/ingest-api.md: how it works and its setup)
 tools/ingest-client/     a supplier's upload client for the ingest API, written from the guide only,
                          and mock-receiver.js to try it before the real receiver exists
   user-tests/            checklists of what to test by hand, one per spreadsheet

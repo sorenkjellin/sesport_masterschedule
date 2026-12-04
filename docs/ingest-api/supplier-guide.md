@@ -192,7 +192,7 @@ curl -s -H "Authorization: Bearer $KEY" "$API/v1/deliveries?externalId=SW-2026-0
 | `received` | The complete file arrived; its size (and MD5) match. |
 | `in_inbox` | With us; being analysed. Usually a few minutes. |
 | `checked` | Analysed: `technical` says whether we can take the file. |
-| `failed` | Something went wrong; `error` says what. Deliver again with a new `externalId`. |
+| `failed` | Something went wrong; `error` says what. Deliver again with a new `externalId`, except when the upload address expired: then `POST` the same `externalId` again for a new address. |
 
 ### `technical`: can we take the file?
 

@@ -1,0 +1,13 @@
+{
+  "name": "ingest-api",
+  "private": true,
+  "description": "Cloud Run service and job: suppliers deliver videos with metadata to Inbox/Video (docs/ingest-api-plan.md)",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

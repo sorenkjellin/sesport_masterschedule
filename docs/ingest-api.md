@@ -1,0 +1,142 @@
+# The ingest API: suppliers delivering videos
+
+How the receiver works and how to set it up. What suppliers see is in
+docs/ingest-api/supplier-guide.md and openapi.yaml; the plan and its decisions in
+docs/ingest-api-plan.md. The code is `services/ingest-api`.
+
+## How it works
+
+1. A supplier announces a clip (`POST /v1/deliveries`). The service checks it, matches sport and
+   league to the master schedule's **Program** tab, saves the delivery as
+   `deliveries/<id>.json` in the bucket, and asks Cloud Storage for an upload address for
+   `uploads/<id>/<filename>`, of exactly the announced size.
+2. The supplier uploads straight to Cloud Storage. The service never handles the file.
+3. When the upload is complete, Cloud Storage tells Pub/Sub, and Pub/Sub tells the service
+   (`POST /internal/uploaded`, with a token Google signs). Reading the delivery (`GET`) also looks
+   for the finished file, so a delivery moves on even if a message is lost.
+4. The service checks the size and the MD5 (`received`, or `failed`), and starts the copy job
+   (`ingest-copy`) for that delivery.
+5. The job copies the file into **Inbox/Video** in 64 MiB pieces, with the metadata on it as Drive
+   properties (`sesport.supplier`, `sesport.title` …) and the description as its Drive description.
+   Then it deletes the upload from the bucket (`in_inbox`). From there the inbox works as for any
+   upload: the watcher lists it, mails about it, probes and validates it.
+
+Each change to a delivery is written only if nobody changed it in between (Cloud Storage's
+generation preconditions), so two requests, or the service and the job, never overwrite each
+other, and the copy job is started once.
+
+**Keys.** Each supplier has a key. Only its SHA-256 is stored, in the Secret Manager secret
+`ingest-suppliers`, which Cloud Run mounts as a file. A supplier sees only its own deliveries.
+
+## One-time setup
+
+In the Internal Cloud project (where video-proxy and media-probe run), below `PROJECT`; region
+`europe-north1`. Choose a bucket name, e.g. `PROJECT-ingest`, below `BUCKET`.
+
+1. **APIs:** Cloud Run, Cloud Build, Artifact Registry, Secret Manager, Pub/Sub, Drive and Sheets.
+
+   ```sh
+   gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
+     secretmanager.googleapis.com pubsub.googleapis.com drive.googleapis.com sheets.googleapis.com --project PROJECT
+   ```
+
+2. **The bucket:** private, and uploads left over after 8 days deleted (an upload address works for 7).
+
+   ```sh
+   gcloud storage buckets create gs://BUCKET --project PROJECT --location europe-north1 \
+     --uniform-bucket-level-access --public-access-prevention
+   gcloud storage buckets update gs://BUCKET --lifecycle-file services/ingest-api/lifecycle.json
+   ```
+
+3. **The service account** (the service and the copy job): it may use the bucket, and start the
+   copy job as itself.
+
+   ```sh
+   gcloud iam service-accounts create ingest-api --display-name "Ingest API" --project PROJECT
+   gcloud storage buckets add-iam-policy-binding gs://BUCKET \
+     --member serviceAccount:ingest-api@PROJECT.iam.gserviceaccount.com --role roles/storage.objectAdmin
+   gcloud iam service-accounts add-iam-policy-binding ingest-api@PROJECT.iam.gserviceaccount.com --project PROJECT \
+     --member serviceAccount:ingest-api@PROJECT.iam.gserviceaccount.com --role roles/iam.serviceAccountUser
+   ```
+
+   In Drive, share **Inbox/Video** with `ingest-api@PROJECT.iam.gserviceaccount.com` as
+   **Contributor**, and **the master schedule spreadsheet** as **Viewer** (it reads the Program
+   tab). That is a share of one spreadsheet, not a link between the two Cloud projects.
+
+4. **The suppliers' keys.** For each supplier:
+
+   ```sh
+   node services/ingest-api/src/suppliers.js new Sportway
+   ```
+
+   It writes the key to `~/ingest-key-Sportway.txt` (only you can read it) and prints a line to put
+   in a file `suppliers.json`, outside the repo:
+
+   ```json
+   { "suppliers": [ { "name": "Sportway", "keySha256": "…", "maxBytes": 16106127360, "types": [".mp4", ".mov"], "enabled": true } ] }
+   ```
+
+   Then store it, and let the service read it:
+
+   ```sh
+   gcloud secrets create ingest-suppliers --data-file suppliers.json --project PROJECT
+   gcloud secrets add-iam-policy-binding ingest-suppliers --project PROJECT \
+     --member serviceAccount:ingest-api@PROJECT.iam.gserviceaccount.com --role roles/secretmanager.secretAccessor
+   ```
+
+   Send the key to the supplier by a safe channel, then delete the file. Later changes (a new
+   supplier, a new key, `"enabled": false`): `gcloud secrets versions add ingest-suppliers
+   --data-file suppliers.json`, then deploy again so the service reads the new version.
+
+5. **Deploy:**
+
+   ```sh
+   cp services/ingest-api/job.env.example services/ingest-api/job.env   # fill it in; not in git
+   scripts/deploy-ingest-api.sh
+   ```
+
+   Then let the service start the copy job:
+
+   ```sh
+   gcloud run jobs add-iam-policy-binding ingest-copy --region europe-north1 --project PROJECT \
+     --member serviceAccount:ingest-api@PROJECT.iam.gserviceaccount.com --role roles/run.jobsExecutorWithOverrides
+   ```
+
+6. **Pub/Sub: Cloud Storage tells the service when an upload is complete.** `URL` is the service's
+   address, printed by the deploy.
+
+   ```sh
+   gcloud iam service-accounts create ingest-push --display-name "Ingest API pushes" --project PROJECT
+   gcloud pubsub topics create ingest-uploads --project PROJECT
+   gcloud storage buckets notifications create gs://BUCKET --topic ingest-uploads \
+     --event-types OBJECT_FINALIZE --object-prefix uploads/ --payload-format json
+   gcloud pubsub subscriptions create ingest-uploads-push --project PROJECT --topic ingest-uploads \
+     --push-endpoint URL/internal/uploaded \
+     --push-auth-service-account ingest-push@PROJECT.iam.gserviceaccount.com \
+     --push-auth-token-audience ingest-api-push \
+     --ack-deadline 60 --min-retry-delay 10s --max-retry-delay 600s
+   ```
+
+7. **Try it** with the supplier's client and the key from step 4:
+
+   ```sh
+   SESPORT_INGEST_API=URL SESPORT_INGEST_KEY="$(cat ~/ingest-key-Sportway.txt)" node tools/ingest-client/upload.js
+   ```
+
+   The delivery should end `in_inbox`, and the file appear in Inbox/Video (and in Video Inbox
+   within a minute, with a mail).
+
+**Later, before Sportway uses it:** `ingest.sesport.tv` through a load balancer, with a DNS record
+(docs/ingest-api-plan.md).
+
+## When something goes wrong
+
+- **A delivery stays `received`.** The copy job did not start: is `ingest-api` allowed to run
+  `ingest-copy` (step 5)? Reading the delivery tries again.
+- **`failed`, "Copying the file into our inbox failed".** The reason is in the job's log in Cloud
+  Run, and in the delivery's `internal.copyError` in the bucket. Most likely Inbox/Video is not
+  shared with `ingest-api@…` (step 3). The upload stays in the bucket for 8 days.
+- **Sports are empty.** The master schedule is not shared with `ingest-api@…`, or the Sheets API
+  is off. The service logs "Sports not read from the master schedule".
+- **401 for a key that should work.** Is its hash in the latest version of `ingest-suppliers`, and
+  has the service been deployed since?

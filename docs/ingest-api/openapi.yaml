@@ -278,7 +278,8 @@ components:
             - `received`: the complete file arrived, and its size (and MD5, if given) match.
             - `in_inbox`: handed to our inbox; being analysed.
             - `checked`: analysed; `technical` says whether we can take the file.
-            - `failed`: see `error`. Deliver again with a new `externalId`.
+            - `failed`: see `error`. Deliver again with a new `externalId`, except when the upload
+              address expired: then POST the same `externalId` again for a new address.
         created: { type: string, format: date-time }
         updated: { type: string, format: date-time }
         received: { type: string, format: date-time }
