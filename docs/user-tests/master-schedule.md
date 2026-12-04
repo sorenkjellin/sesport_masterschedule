@@ -107,7 +107,7 @@ Set the key first (docs/text-check.md). Use rows dated today or later.
       warning on its card; "Visa bara event med varningar" shows only those.
 - [x] **A broken image link.** *Expect:* "Bilden kunde inte hämtas".
 - [ ] **The 2:3 image** beside the 16:9 one on each card, the same height. *Expect:* "Ingen 2:3-bild" where there is none.
-- [ ] **Live and rerun chips.** *Expect:* a live show has a blue "DIREKT" chip; a rerun the dark "REPRIS" one.
+- [x] **Live and rerun chips.** *Expect:* a live show has a blue "DIREKT" chip; a rerun the dark "REPRIS" one.
 - [x] **Skicka till Simply.** *Expect:* the first click asks, the second sends, as Maila EPG-data does.
 - [x] **The Excel file** (Maila EPG-data or Skicka). *Expect:* columns A to P, Cast/credits role included.
 
