@@ -147,8 +147,6 @@ function uploadChangedImagesNow_() {
   }
   lap('compare and upload');
 
-  markMissingGenreImages();
-  lap('warnings');
   // Rows without a file ID are not counted: a formula beside the list makes the sheet longer.
   const listed = rows.filter(function (r) { return r[COL.id]; });
   const missing = listed.filter(function (r) { return r[COL.status] === MISSING; }).length;

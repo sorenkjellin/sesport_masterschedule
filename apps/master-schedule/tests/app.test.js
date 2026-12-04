@@ -236,26 +236,22 @@ const ALL_IMAGES = [
 ];
 
 test('pickImage prefers the episode image, then the series image, then the genre image', () => {
-  assert.deepEqual(pick({ genre: 'Handboll', seriesImage: 'series.png', episodeImage: 'ep.png' }, ALL_IMAGES),
-    { image: 'images/ep.png', warnings: [] });
-  assert.deepEqual(pick({ genre: 'Handboll', seriesImage: 'series.png' }, ALL_IMAGES),
-    { image: 'images/series.png', warnings: [] });
-  assert.deepEqual(pick({ genre: 'Handboll' }, ALL_IMAGES),
-    { image: 'images/Genre/Handboll.png', warnings: [] });
+  assert.equal(pick({ genre: 'Handboll', seriesImage: 'series.png', episodeImage: 'ep.png' }, ALL_IMAGES), 'images/ep.png');
+  assert.equal(pick({ genre: 'Handboll', seriesImage: 'series.png' }, ALL_IMAGES), 'images/series.png');
+  assert.equal(pick({ genre: 'Handboll' }, ALL_IMAGES), 'images/Genre/Handboll.png');
 });
 
-test('pickImage warns about image cells that are not in Elmo and falls back', () => {
-  assert.deepEqual(pick({ genre: 'Handboll', seriesImage: 'series.png', episodeImage: 'saknas.png' }, ALL_IMAGES),
-    { image: 'images/series.png', warnings: ['Avsnittsbild not in Elmo: saknas.png'] });
+test('pickImage falls back past image cells that are not in Elmo', () => {
+  assert.equal(pick({ genre: 'Handboll', seriesImage: 'series.png', episodeImage: 'saknas.png' }, ALL_IMAGES),
+    'images/series.png');
 });
 
-test('pickImage warns when it falls back to a genre image that is not uploaded', () => {
-  assert.deepEqual(pick({ genre: 'Fotboll' }, ALL_IMAGES),
-    { image: '', warnings: ['Genre image missing: images/Genre/Fotboll.png'] });
+test('pickImage gives no image when the genre image is not uploaded', () => {
+  assert.equal(pick({ genre: 'Fotboll' }, ALL_IMAGES), '');
 });
 
 test('pickImage does not need the genre image when another image is found', () => {
-  assert.deepEqual(pick({ genre: 'Fotboll', episodeImage: 'ep.png' }, ALL_IMAGES), { image: 'images/ep.png', warnings: [] });
+  assert.equal(pick({ genre: 'Fotboll', episodeImage: 'ep.png' }, ALL_IMAGES), 'images/ep.png');
 });
 
 test('genreImage follows ELMO_FOLDER and replaces "/" in the genre name', () => {

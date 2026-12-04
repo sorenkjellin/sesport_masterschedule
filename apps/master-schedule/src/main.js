@@ -21,10 +21,6 @@
  * Genre/<Genre>.png in the Drive folder (images/Genre/Handboll.png in Elmo for the genre
  * Handboll). Image cells take a path in the Elmo project or a full URL.
  *
- * Warnings: an upcoming row that falls back to its genre's image while that image is not uploaded
- * gets a yellow "Genre image missing" in the "Warning" column (the graphic then shows its default
- * picture). The column follows each edit, Publish and upload.
- *
  * Script Properties (Project Settings -> Script Properties):
  *   DRIVE_FOLDER_ID    ID of the Drive folder with the images (from its URL)
  *   ELMO_URL           e.g. https://elmo.stinky.sesame-streams.com
@@ -55,17 +51,6 @@ function onOpen() {
     .addSeparator()
     .addItem('Arkivera gamla rader', 'archiveOldCalendarRows')
     .addToUi();
-}
-
-// SIMPLE TRIGGER
-// Keeps the Elmo schedule warnings up to date.
-// This is the only function in the project named onEdit.
-function onEdit(e) {
-  if (!e || !e.range) return;
-  const sheet = e.range.getSheet();
-  if (sheet.getName() === SCHEDULE_SHEET) {
-    markMissingGenreImages();
-  }
 }
 
 // INSTALLABLE EDIT TRIGGER

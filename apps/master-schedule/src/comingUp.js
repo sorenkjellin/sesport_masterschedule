@@ -1,5 +1,5 @@
 // The "coming up" feed: reads Kalender, picks each show's image and publishes the upcoming shows
-// to Cachearoo for the graphic; also the missing-image warnings in Kalender.
+// to Cachearoo for the graphic.
 
 const BUCKET = 'sesport';
 const KEY = 'comingup';
@@ -13,9 +13,6 @@ const MAX_SHOWS = 10;
 // in the Drive folder, uploaded under ELMO_FOLDER ("images/Genre/Handboll.png" for the genre Handboll)
 const GENRE_FOLDER = 'Genre';
 const GENRE_EXT = '.png';
-// the schedule column where a row is warned about a missing genre image, and the warning's fill
-const WARNING_HEADER = 'Warning';
-const WARNING_COLOR = '#fff2cc';
 
 // Writes the schedule, and the Gfx tab, to Cachearoo.
 function publishComingUp() {
@@ -24,7 +21,6 @@ function publishComingUp() {
   const project = requiredProperty_('ELMO_PROJECT');
   const value = buildComingUp(readSchedule(), uploadedImages(), project, new Date());
   const gfx = readGfx();
-  markMissingGenreImages();
   cachearooWrite_(base, apiKey, BUCKET, KEY, value);
   cachearooWrite_(base, apiKey, BUCKET, GFX_KEY, gfx);
   toast_(`${value.shows.length} shows published to coming up loop and to graphics`, 'Elmo');
@@ -118,7 +114,7 @@ function buildComingUp(schedule, uploaded, project, now) {
       league: field(schedule, row, 'league'),
       title,
       description: field(schedule, row, 'description'),
-      image: elmoFileUrl_(pickImage(schedule, row, uploaded).image, project),
+      image: elmoFileUrl_(pickImage(schedule, row, uploaded), project),
       live: field(schedule, row, 'live').toLowerCase() === 'live',
     });
   }
@@ -164,45 +160,15 @@ function resolveImage(value, uploaded) {
 }
 
 // A row's image (an Elmo path or a URL, '' for none): its episode image, else its series image,
-// else its genre's, the first that is in Elmo; and a warning for each of them that is not.
+// else its genre's, the first that is in Elmo.
 function pickImage(schedule, row, uploaded) {
-  const warnings = [];
-  let image = '';
-  [['Avsnittsbild', 'episodeImage'], ['Programbild', 'seriesImage']].forEach(function ([label, key]) {
+  for (const key of ['episodeImage', 'seriesImage']) {
     const value = field(schedule, row, key);
-    if (!value) return;
-    const found = resolveImage(value, uploaded);
-    if (!found) warnings.push(`${label} not in Elmo: ${value}`);
-    else if (!image) image = found;
-  });
+    const found = value && resolveImage(value, uploaded);
+    if (found) return found;
+  }
   const genre = genreImage(field(schedule, row, 'genre'));
-  if (!image && genre) {
-    if (uploaded.byPath[genre]) image = genre;
-    else warnings.push(`Genre image missing: ${genre}`);
-  }
-  return { image, warnings };
-}
-
-// Writes a warning beside each upcoming schedule row whose image cells are not in Elmo, or that
-// falls back to a genre image that is not uploaded (by the image sheet); clears the others.
-function markMissingGenreImages() {
-  const schedule = readSchedule();
-  const sheet = schedule.sheet;
-  let col = schedule.names.indexOf(WARNING_HEADER.toLowerCase());
-  if (col < 0) {
-    col = schedule.names.length;
-    sheet.getRange(1, col + 1).setValue(WARNING_HEADER).setFontWeight('bold');
-  }
-  if (!schedule.rows.length) return;
-  const uploaded = uploadedImages();
-  const now = new Date();
-  const warnings = schedule.rows.map(function (row) {
-    const start = parseLocal(field(schedule, row, 'date'), field(schedule, row, 'start'));
-    return start && start > now ? pickImage(schedule, row, uploaded).warnings.join('; ') : '';
-  });
-  sheet.getRange(2, col + 1, warnings.length, 1)
-    .setValues(warnings.map((w) => [w]))
-    .setBackgrounds(warnings.map((w) => [w ? WARNING_COLOR : null]));
+  return genre && uploaded.byPath[genre] ? genre : '';
 }
 
 // The genre's image path in the project, as the upload names it ("/" in a name becomes "-")
