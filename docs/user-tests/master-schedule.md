@@ -135,7 +135,7 @@ Set the key first (docs/text-check.md). Use rows dated today or later.
 - [ ] **Data → Arkivera gamla rader.** Archive rows that have a körschema. *Expect:* its trigger is
       gone at once, or within an hour if someone else archived; a körschema still in Kalender
       still updates Slutar when its end time changes.
-- [ ] **No Warning column.** After deleting Kalender's "Warning" column: edit a Kalender row, run
+- [x] **No Warning column.** After deleting Kalender's "Warning" column: edit a Kalender row, run
       Data → Uppdatera data i coming-up-loopen and Bilder → Ladda upp. *Expect:* the column does not
       come back, and the coming-up loop still shows each show's image (episode, series, then genre).
 
