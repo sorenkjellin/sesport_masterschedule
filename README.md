@@ -31,7 +31,9 @@ services/
                          normalising images (Bilder → Normalisera bilder; see docs/video-proxy.md)
 docs/                    setup guides: dmc-transfer, media-probe, video-validation, inbox-actions,
                          text-check, video-proxy; video-trim-plan (view and trim, in phases),
-                         video-convert-plan (converting to a profile, in phases)
+                         video-convert-plan (converting to a profile, in phases); ingest-api-plan
+                         (suppliers delivering videos by API) and ingest-api/ (its OpenAPI file and
+                         the guide for suppliers)
   user-tests/            checklists of what to test by hand, one per spreadsheet
 scripts/
   push.sh                test and deploy an app

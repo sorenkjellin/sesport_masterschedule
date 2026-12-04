@@ -1,0 +1,366 @@
+openapi: 3.1.0
+info:
+  title: seSPORT video delivery API
+  version: 1.0.0-draft
+  summary: Deliver video clips with metadata to seSPORT, and follow how each one is doing.
+  description: |
+    DRAFT for review by suppliers. Nothing here is live yet, and details may change after your feedback.
+
+    A delivery has three steps:
+
+    1. `POST /v1/deliveries` announces the clip and its metadata. The answer has an upload address.
+    2. The file is uploaded to that address with `PUT`, in one request or in resumable chunks
+       (Google Cloud Storage's resumable upload protocol).
+    3. `GET /v1/deliveries/{id}`, or callbacks to your server, show whether the file was received
+       and whether it meets our technical requirements.
+
+    See supplier-guide.md for a walkthrough with curl examples.
+servers:
+  - url: https://ingest.sesport.tv
+    description: Not live yet. Files are uploaded to storage.googleapis.com (the uploadUrl), so allow both hosts.
+security:
+  - supplierKey: []
+
+paths:
+  /v1/sports:
+    get:
+      operationId: listSports
+      summary: The sports and leagues we suggest
+      description: |
+        The names used in our schedule. Using them makes clips easier to find for us. Other values are
+        accepted too: the delivery's `notes` then say they were not matched.
+      responses:
+        '200':
+          description: The sports, each with its leagues.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sports]
+                properties:
+                  sports:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, leagues]
+                      properties:
+                        name: { type: string, example: Fotboll }
+                        leagues:
+                          type: array
+                          items: { type: string }
+                          example: [Fotbollsettan, Elitettan]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/deliveries:
+    post:
+      operationId: createDelivery
+      summary: Announce a clip and get an address to upload it to
+      description: |
+        Posting the same `externalId` again returns the existing delivery (200) instead of creating a
+        new one (201), so a request that timed out can safely be repeated. If its upload address has
+        expired and the file never arrived, a new address is issued. A new version of a clip needs a
+        new `externalId`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewDelivery' }
+      responses:
+        '201':
+          description: Created. Upload the file to `uploadUrl`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Delivery' }
+        '200':
+          description: This `externalId` was delivered before; that delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Delivery' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413':
+          description: The file is larger than your account allows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: A file type your account may not send.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    get:
+      operationId: findDelivery
+      summary: Find a delivery by your own id
+      parameters:
+        - name: externalId
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Delivery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/deliveries/{id}:
+    get:
+      operationId: getDelivery
+      summary: How a delivery is doing
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, example: dlv_7Q2mX9 }
+      responses:
+        '200':
+          description: The delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Delivery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+webhooks:
+  deliveryChanged:
+    post:
+      summary: Sent to your callbackUrl when a delivery changes
+      description: |
+        The body is the same as `GET /v1/deliveries/{id}`. It is sent when `status`, `technical` or
+        `review` changes. Answer with any 2xx. Other answers and timeouts (10 s) are retried with
+        growing gaps for 24 hours. Callbacks can arrive more than once and out of order: use the
+        `updated` time, or fetch the delivery.
+      parameters:
+        - name: X-Sesport-Signature
+          in: header
+          required: true
+          description: '`sha256=` and the hex HMAC-SHA256 of the raw body, keyed with your callback secret.'
+          schema: { type: string, example: sha256=5d41402abc4b2a76b9719d911017c592 }
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Delivery' }
+      responses:
+        '2XX': { description: Received. }
+
+components:
+  securitySchemes:
+    supplierKey:
+      type: http
+      scheme: bearer
+      description: 'Your supplier key, sent as `Authorization: Bearer <key>`. One key per supplier.'
+
+  responses:
+    BadRequest:
+      description: The request is not valid; `errors` says why.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: No key, or a key that is not valid.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: No such delivery of yours.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    NewDelivery:
+      type: object
+      required: [externalId, filename, size, metadata]
+      properties:
+        externalId:
+          type: string
+          maxLength: 100
+          description: Your own id for this clip, unique among your deliveries.
+          example: SW-2026-001234
+        filename:
+          type: string
+          maxLength: 200
+          description: The file's name, with its extension (.mp4 or .mov).
+          example: Fotbollsettan_morgondagens_stjarnor.mp4
+        size:
+          type: integer
+          minimum: 1
+          description: The file's size in bytes.
+          example: 9437184000
+        md5:
+          type: string
+          description: |
+            Recommended. The base64-encoded MD5 of the whole file (as `openssl md5 -binary FILE | base64`).
+            When given, a file that arrives with another MD5 is refused (status `failed`), so damage in
+            transit is caught. Without it, only the size is checked.
+          example: 1B2M2Y8AsgTpgAmY7PhCfg==
+        metadata: { $ref: '#/components/schemas/Metadata' }
+        callbackUrl:
+          type: string
+          format: uri
+          description: Optional. An https address we POST the delivery to whenever it changes.
+          example: https://api.supplier.example/sesport/callback
+
+    Metadata:
+      type: object
+      required: [title, sport, rights]
+      properties:
+        title:
+          type: string
+          maxLength: 100
+          example: Morgondagens Stjärnor 2026
+        sport:
+          type: string
+          maxLength: 100
+          description: Preferably a name from `GET /v1/sports`; other values are accepted.
+          example: Fotboll
+        league:
+          type: string
+          maxLength: 100
+          description: Preferably one of the sport's leagues from `GET /v1/sports`; other values are accepted.
+          example: Fotbollsettan
+        editor:
+          type: string
+          maxLength: 100
+          description: Who edited the clip.
+          example: Emil Persson
+        description:
+          type: string
+          maxLength: 2000
+          description: A short description of the content.
+          example: Hela matchen plus intervjuer och highlights.
+        rights: { $ref: '#/components/schemas/Rights' }
+      description: |
+        Text fields up to 100 characters are stored with the file in a way that counts bytes:
+        å, ä, ö and other non-ASCII letters take two, so a title full of them fits fewer characters.
+        A field that does not fit is refused (400), never cut short.
+
+    Rights:
+      type: object
+      description: |
+        Where, how and when we may use the clip. Anything left out means "all": no territories means
+        every territory, no platforms means every platform, no dates means no limit. `{}` therefore
+        means all rights, but the object must be sent.
+      properties:
+        territories:
+          type: array
+          items: { type: string, pattern: '^[A-Z]{2}$' }
+          description: ISO 3166-1 alpha-2 country codes.
+          example: [SE, NO, DK, FI]
+        platforms:
+          type: array
+          items: { type: string, enum: [linear, streaming, social] }
+          example: [linear, streaming]
+        from:
+          type: string
+          format: date
+          description: First day the clip may be used.
+          example: '2026-12-05'
+        to:
+          type: string
+          format: date
+          description: Last day the clip may be used (inclusive). Not before `from`.
+          example: '2027-05-31'
+
+    Delivery:
+      type: object
+      required: [id, externalId, status, created, updated, metadata, notes, review]
+      properties:
+        id: { type: string, example: dlv_7Q2mX9 }
+        externalId: { type: string, example: SW-2026-001234 }
+        status:
+          type: string
+          enum: [awaiting_upload, received, in_inbox, checked, failed]
+          description: |
+            - `awaiting_upload`: announced; the complete file has not arrived.
+            - `received`: the complete file arrived, and its size (and MD5, if given) match.
+            - `in_inbox`: handed to our inbox; being analysed.
+            - `checked`: analysed; `technical` says whether we can take the file.
+            - `failed`: see `error`. Deliver again with a new `externalId`.
+        created: { type: string, format: date-time }
+        updated: { type: string, format: date-time }
+        received: { type: string, format: date-time }
+        uploadUrl:
+          type: string
+          format: uri
+          description: Only while `awaiting_upload`. Where to PUT the file; works for this file only.
+        uploadExpires:
+          type: string
+          format: date-time
+          description: Only while `awaiting_upload`. The address stops working then (7 days after it was issued).
+        metadata: { $ref: '#/components/schemas/Metadata' }
+        notes:
+          type: array
+          items: { type: string }
+          description: Values accepted but not matched to our lists.
+          example: ['League "Ftbollsettan" is not in our list for Fotboll']
+        technical: { $ref: '#/components/schemas/Technical' }
+        review: { $ref: '#/components/schemas/Review' }
+        error:
+          type: string
+          description: Only when `failed`.
+          example: The file's MD5 does not match the one announced.
+
+    Technical:
+      type: object
+      description: |
+        From status `checked`. Whether the file meets at least one of our technical profiles. It can
+        change while the clip waits in our inbox, if our requirements change.
+      required: [accepted, profiles, reasons, probe]
+      properties:
+        accepted:
+          type: boolean
+          description: |
+            True when the file meets at least one profile. A file that does not is kept, not deleted:
+            our editors may still convert it, at some cost in quality. Sending a corrected file is
+            better.
+        profiles:
+          type: array
+          items: { type: string }
+          description: The profiles the file meets.
+          example: [Editorial stories]
+        reasons:
+          type: array
+          items: { type: string }
+          description: When not accepted, what does not meet our requirements.
+          example: ['Frame rate should be 50']
+        probe:
+          type: object
+          description: What we found in the file.
+          properties:
+            duration: { type: string, example: '0:52:10' }
+            container: { type: string, example: mp4 }
+            codec: { type: string, example: H.264 High }
+            width: { type: integer, example: 1920 }
+            height: { type: integer, example: 1080 }
+            frameRate: { type: number, example: 23.976 }
+            scan: { type: string, example: progressive }
+            mbit: { type: number, example: 21.4 }
+            bitDepth: { type: integer, example: 8 }
+            audio: { type: string, example: stereo (2 ch) }
+
+    Review:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [pending, accepted, rejected, replaced]
+          description: |
+            What our editors did with the clip. This can take days, or never happen.
+            - `pending`: not decided.
+            - `accepted`: taken into our library.
+            - `rejected`: deleted.
+            - `replaced`: an edited or converted copy was taken into our library instead.
+        updated: { type: string, format: date-time }
+
+    Error:
+      type: object
+      required: [errors]
+      properties:
+        errors:
+          type: array
+          items: { type: string }
+          example: ['metadata.title is required', 'metadata.rights.to is before metadata.rights.from']
