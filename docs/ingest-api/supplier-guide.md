@@ -146,9 +146,12 @@ A `308` answer with `Range: bytes=0-4999999999` means the first 5,000,000,000 by
 
 ```sh
 tail -c +5000000001 Fotbollsettan_morgondagens_stjarnor.mp4 | curl -X PUT -T - \
-  -H "Content-Length: 4437184000" \
+  -H "Transfer-Encoding:" -H "Content-Length: 4437184000" \
   -H "Content-Range: bytes 5000000000-9437183999/9437184000" "$UPLOAD_URL"
 ```
+
+`-H "Transfer-Encoding:"` matters: reading from a pipe, curl otherwise sends the data in HTTP chunks
+*and* a `Content-Length`, which HTTP does not allow, and the request is refused (`400`).
 
 **In chunks.** Each chunk except the last must be a multiple of 256 KiB; 64 MiB or more works
 well. A `308` means "send the next one"; `200` or `201` after the last means done.
@@ -185,7 +188,7 @@ curl -s -H "Authorization: Bearer $KEY" "$API/v1/deliveries?externalId=SW-2026-0
 
 | | |
 |---|---|
-| `awaiting_upload` | Announced; the complete file has not arrived. |
+| `awaiting_upload` | Announced; the complete file has not arrived. It can also show for a few seconds after the upload has finished, until we have registered the file. |
 | `received` | The complete file arrived; its size (and MD5) match. |
 | `in_inbox` | With us; being analysed. Usually a few minutes. |
 | `checked` | Analysed: `technical` says whether we can take the file. |

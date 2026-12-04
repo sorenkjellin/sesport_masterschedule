@@ -218,6 +218,10 @@ in the sheet, and the supplier gets the same answer.
    - `docs/ingest-api/openapi.yaml`: the API, exactly.
    - `docs/ingest-api/supplier-guide.md`: a guide for Sportway's developers, with curl examples,
      their limits, and questions for them.
+   - `tools/ingest-client/`: an upload client written from the guide alone, as a supplier would
+     (pick a clip, enter metadata, upload, follow), with a mock receiver to try it. Trying the guide's
+     curl examples against the mock found that the resume command needed `-H "Transfer-Encoding:"`
+     (fixed). When the receiver is built, the client is the first test of it.
    - Their answers may change the API. Better to change it on paper than in code that has to hold
      up in daily use.
 2. **Delivery into the inbox.**
