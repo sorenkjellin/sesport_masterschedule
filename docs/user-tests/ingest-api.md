@@ -36,15 +36,15 @@ Action column.
 
 ## Phase 3: the verdict and callbacks
 
-- [ ] **7. The verdict.** Deliver a 23.976 fps clip, then `upload.js status <id>` a few minutes
+- [x] **7. The verdict.** Deliver a 23.976 fps clip, then `upload.js status <id>` a few minutes
       later. *Expect:* `checked`, `accepted: false`, the reasons Video Inbox shows on the clip
       ("Frame rate should be 50"), and `probe` matching its columns. A clip that meets a profile:
       `accepted: true` with the profile's name.
-- [ ] **8. The verdict follows the profiles.** Change a profile so the clip passes (or fails).
+- [x] **8. The verdict follows the profiles.** Change a profile so the clip passes (or fails).
       *Expect:* within a couple of minutes the delivery's `technical` says so too.
 - [ ] **9. Callbacks.** Deliver with a `callbackUrl` you can watch (e.g. a webhook.site address).
       *Expect:* a POST for each change (received, in_inbox, checked), with `X-Sesport-Signature`
       that checks out with the callback secret (the guide's Node or Python snippet).
-- [ ] **10. Leaving the inbox.** Move or delete the clip with the Action column. *Expect:* the
+- [x] **10. Leaving the inbox.** Move or delete the clip with the Action column. *Expect:* the
       delivery keeps its last verdict; no more callbacks.
 
