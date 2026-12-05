@@ -2,8 +2,10 @@
 // verdict people see there (apps/video-assets/src/validation.js and mediaProbe.js), so a supplier
 // gets exactly that answer.
 //
-//   Probe status "Probed …" and a note "Approved for:" + profiles on the name   accepted
-//   Probe status "Probed …" and notes on failing cells ("Frame rate should be 50")   not accepted
+// A clip is checked against the profile of its intention (column Intention) only:
+//   Probe status "Probed …", the name's note starting "Approved for: <intention>"   accepted
+//   Probe status "Probed …" and notes on failing cells ("Frame rate should be 50",
+//     "Missing valid intention" on Intention)                                        not accepted
 //   Probe status "Probed …" and no notes yet: validation has not run yet           wait
 //   Probe status "Error: …" or "Not a video"                                        failed
 //   empty, "Queued …", "Probing …"                                                  wait
@@ -35,7 +37,7 @@ function verdictsFromGrid(rows) {
   const text = (c) => (c && c.formattedValue !== undefined ? String(c.formattedValue).trim() : '');
   const headers = (rows[0].values || []).map(text);
   const col = (h) => headers.indexOf(h);
-  const [idCol, nameCol, statusCol] = [col('Drive file ID'), col('Name'), col('Probe status')];
+  const [idCol, nameCol, statusCol, intentionCol] = [col('Drive file ID'), col('Name'), col('Probe status'), col('Intention')];
   if (idCol < 0 || statusCol < 0) throw new Error(`${SHEET} has no "Drive file ID" or "Probe status" column`);
   for (const row of rows.slice(1)) {
     const cells = row.values || [];
@@ -53,10 +55,13 @@ function verdictsFromGrid(rows) {
     }
     const name = text(cells[nameCol]);
     if (name) probe.container = path.extname(name).slice(1).toLowerCase();
+    const intention = intentionCol >= 0 ? text(cells[intentionCol]) : '';
+    // The name's note: "Approved for: <intention>" on its first line when approved, then the
+    // delivery's metadata (not reasons).
     const nameNote = nameCol >= 0 && cells[nameCol] ? String(cells[nameCol].note || '') : '';
-    if (/^Approved for:/.test(nameNote)) {
-      const profiles = nameNote.split('\n').slice(1).map((s) => s.trim()).filter(Boolean);
-      out.set(id, { technical: { accepted: true, profiles, reasons: [], probe } });
+    const approved = /^Approved for:(.*)/.exec(nameNote.split('\n')[0]);
+    if (approved) {
+      out.set(id, { technical: { accepted: true, intention: approved[1].trim() || intention, reasons: [], probe } });
       continue;
     }
     const reasons = [];
@@ -64,7 +69,7 @@ function verdictsFromGrid(rows) {
       if (i === nameCol || !c || !c.note) return;
       for (const line of String(c.note).split('\n')) if (line.trim() && !reasons.includes(line.trim())) reasons.push(line.trim());
     });
-    out.set(id, reasons.length ? { technical: { accepted: false, profiles: [], reasons, probe } } : { wait: true });
+    out.set(id, reasons.length ? { technical: { accepted: false, intention, reasons, probe } } : { wait: true });
   }
   return out;
 }

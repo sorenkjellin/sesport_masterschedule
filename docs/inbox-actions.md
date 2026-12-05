@@ -1,6 +1,6 @@
 # Moving files out of the inbox
 
-The **Action** column (D) of **Video Inbox** and **Image Inbox** moves a file to a production
+The **Action** column of **Video Inbox** (E) and **Image Inbox** (D) moves a file to a production
 folder, or deletes it. The code is `apps/video-assets/src/actions.js`.
 
 ## What the dropdown offers
@@ -11,15 +11,15 @@ any change here.
 
 | | Dropdown |
 |---|---|
-| A video approved for one or more profiles | the Video subfolders |
-| A video that failed validation, could not be probed (*Error*), or a file that is not a video (*Not a video*) | Delete |
-| A video still being probed (*Queued*, *Probing*) | none yet |
+| A video approved for its intention (docs/video-validation.md) | the Video subfolders, and Delete |
+| A video without a valid intention, one that failed validation, could not be probed (*Error*), or a file that is not a video (*Not a video*) | Delete |
+| A video with a valid intention still being probed (*Queued*, *Probing*) | none yet |
 | An image (images are not validated) | the Images subfolders |
 
 ## What a choice does
 
-- **A subfolder:** the file is moved there, a video with its probe results and approved profiles
-  stored on it (docs/media-probe.md, "Results that go with the file"). The inbox tab is rebuilt,
+- **A subfolder:** the file is moved there, a video with its probe results, its intention and
+  what it was approved for stored on it (docs/media-probe.md, "Results that go with the file"). The inbox tab is rebuilt,
   so its row goes; a moved video also refreshes Video Assets. A video that is not approved is not
   moved, even if its folder was typed or pasted in. When another file in that folder already has the same name:
   - **the same content** (Drive's MD5 checksum): it is a re-upload of a file already in production.
@@ -39,6 +39,7 @@ When a choice cannot be carried out, it is undone and a message says why.
 2. Run `installEditTrigger` once in the Apps Script editor. Moving and trashing need full Drive
    access, which a simple edit trigger does not have; the installed trigger, `handleEdit`, acts with
    the access of the person who installed it, for everyone's choices. That person needs Content
-   manager or Manager on the shared drive. The trigger also re-validates when a profile is edited.
+   manager or Manager on the shared drive. The trigger also re-validates when a profile is edited,
+   and stores an intention chosen in Video Inbox on its file.
 3. `runPostDeployTests`: **Drive: production folders** lists the subfolders, and **Triggers**
    warns when handleEdit is not installed.

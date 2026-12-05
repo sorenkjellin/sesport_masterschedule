@@ -10,7 +10,7 @@ Drive's own player is enough there.
 - **Every video in Video Inbox gets its proxy in advance**, so it is ready when opened. Making the
   proxy of a one-hour ProRes clip can take as long as the clip itself (Drive gives the job about
   60 MB/s).
-- **Ready for edit** (column Q) says how far it has come, as Probe status does for the probe:
+- **Ready for edit** (column R) says how far it has come, as Probe status does for the probe:
   - "Waiting to start job..." when the Asset Manager has started the job;
   - "Working on it..." once the job is at it;
   - "Yes" when the proxy is there;

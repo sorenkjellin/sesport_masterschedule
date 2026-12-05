@@ -34,14 +34,17 @@ KEY=your-key
 
 ## 1. Announce the clip
 
-Ask for the suggested sports and leagues once in a while:
+Ask for the suggested sports and leagues, and the intentions (what a clip can be for), once in a
+while:
 
 ```sh
 curl -s -H "Authorization: Bearer $KEY" $API/v1/sports
+curl -s -H "Authorization: Bearer $KEY" $API/v1/intentions
 ```
 
 ```json
 { "sports": [ { "name": "Fotboll", "leagues": ["Fotbollsettan", "Elitettan"] } ] }
+{ "intentions": ["Graphics with alpha", "Bumpers, Promos, Commercials", "Editorial stories"] }
 ```
 
 Then announce each clip:
@@ -58,6 +61,7 @@ curl -s -X POST $API/v1/deliveries \
       "title": "Morgondagens Stjärnor 2026",
       "sport": "Fotboll",
       "league": "Fotbollsettan",
+      "intention": "Editorial stories",
       "editor": "Emil Persson",
       "description": "Hela matchen plus intervjuer och highlights.",
       "rights": { "territories": ["SE", "NO", "DK", "FI"], "platforms": ["linear", "streaming"],
@@ -83,6 +87,7 @@ curl -s -X POST $API/v1/deliveries \
 | `metadata.title` | required | Up to 100 characters. |
 | `metadata.sport` | required | Preferably a name from `/v1/sports`. |
 | `metadata.league` | optional | Preferably one of that sport's leagues. |
+| `metadata.intention` | recommended | What the clip is for: one of `/v1/intentions`. The clip is checked against that profile (see "Technical requirements"). |
 | `metadata.editor` | optional | Who edited the clip. |
 | `metadata.description` | optional | A short description of the content, up to 2,000 characters. |
 | `metadata.rights` | required | See below. |
@@ -91,7 +96,11 @@ curl -s -X POST $API/v1/deliveries \
 **Sport and league** may be other values than ours. They are accepted, and `notes` says so:
 `League "Ftbollsettan" is not in our list for Fotboll`. That way a typo is seen on both sides.
 
-**Title, sport, league and editor** are stored with the file in a way that counts bytes, not
+**The intention** decides which of our technical profiles the clip must meet. A clip without one,
+or with a value that is not on our list, is received, but not accepted until we have set its
+intention ourselves; `notes` says so for a value we do not know.
+
+**Title, sport, league, intention and editor** are stored with the file in a way that counts bytes, not
 characters: å, ä, ö and other letters outside A–Z count twice. A value that does not fit is refused
 with a message, never cut short.
 
@@ -174,7 +183,7 @@ curl -s -H "Authorization: Bearer $KEY" "$API/v1/deliveries?externalId=SW-2026-0
   "metadata": { "…": "as you sent it" }, "notes": [],
   "technical": {
     "accepted": false,
-    "profiles": [],
+    "intention": "Editorial stories",
     "reasons": ["Frame rate should be 50"],
     "probe": { "duration": "0:52:10", "container": "mp4", "codec": "H.264 High", "width": 1920,
                "height": 1080, "frameRate": 23.976, "scan": "Progressive", "mbit": 21.4,
@@ -196,12 +205,14 @@ curl -s -H "Authorization: Bearer $KEY" "$API/v1/deliveries?externalId=SW-2026-0
 
 ### `technical`: can we take the file?
 
-`accepted` is `true` when the file meets at least one of our technical profiles; `profiles` names
-them. When it is `false`, `reasons` says what to change, and `probe` shows what we found.
+`accepted` is `true` when the file meets the technical profile of its `intention`. When it is
+`false`, `reasons` says what to change (`Frame rate should be 50`, `Max Mbit is 40`), or
+`Missing valid intention` when the clip has none we know, and `probe` shows what we found.
 
 A file that is not accepted is **not deleted**. Our editors may still convert it, at some cost in
 quality, if the content cannot be had any other way. A corrected file is always better: deliver it
-with a new `externalId`. The answer can change while the clip is with us, if our requirements change.
+with a new `externalId`. The answer can change while the clip is with us: if our requirements
+change, or if we set or change its intention.
 
 ### `review`: what our editors did
 
@@ -217,14 +228,16 @@ with a new `externalId`. The answer can change while the clip is with us, if our
 - File types: `.mp4`, `.mov`
 - Largest file we will accept: 15 GB
 
-seSPORT defines profiles to frame quality requirements. Profiles may be added, altered or deleted.
-At the date of this document creation the video profile list looks as follows:
+seSPORT defines profiles to frame quality requirements, one per intention: a clip is checked
+against the profile of the intention it was delivered with. Profiles may be added, altered or
+deleted; `/v1/intentions` always lists the current ones. At the date of this document the video
+profile list looks as follows:
 
 | Profile name | Max duration | Frame rate | Width | Height | Codec | Min Mbit | Max Mbit | Scan | Bit depth | Alpha | Audio |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Graphics with alpha | 0:00:30 | 50 | 1920 | 1080 | ProRes 4444 | 450 | 700 | Progressive | 8/10/12 | Yes | none / stereo (2ch) |
 | Bumpers, Promos, Commercials | 0:01:30 | 50 | 1920 | 1080 | ProRes 422 | 70 | 260 | Progressive | 8/10 | No | none / stereo (2ch) |
-| Editorial stories | 2:00:00 | 50 | 1920 | 1080 | H.264\*/H265\* | 12 | 40 | Progressive | 8 | No | stereo (2ch) |
+| Editorial stories | 2:00:00 | 50 | 1920 | 1080 | H.264\*/H.265\* | 12 | 40 | Progressive | 8/10 | No | stereo (2ch) |
 
 ## Callbacks
 

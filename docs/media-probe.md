@@ -45,12 +45,12 @@ Files that are not videos (Drive type `video/…`, or `application/mxf`) are lis
 Whenever the job probes a video, in the inbox or in the production folders, it stores the results
 on the file as **Drive properties**: small key/value pairs that are part of the file, invisible in
 Drive, and kept wherever the file is moved. When the Action column moves a video out of the inbox
-(docs/inbox-actions.md), it adds the profiles the video is approved for. If storing fails while
+(docs/inbox-actions.md), it adds the video's intention and the profile it was approved for. If storing fails while
 probing in the inbox, the video still counts as probed (the sheet has the results), and the move
 stores them. The keys
 are `sesport.duration` (whole seconds), `sesport.frameRate`, `sesport.width`, `sesport.height`,
 `sesport.codec`, `sesport.mbit`, `sesport.scan`, `sesport.bitDepth`, `sesport.alpha`,
-`sesport.audio`, `sesport.probed` and `sesport.approvedFor`.
+`sesport.audio`, `sesport.probed`, `sesport.intention` and `sesport.approvedFor`.
 
 **Video Assets** reads them with one Drive request per folder, however many files there are, and
 shows the stored duration; a video without one gets Drive's duration (none for MXF).

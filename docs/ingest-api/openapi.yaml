@@ -51,6 +51,29 @@ paths:
                           example: [Fotbollsettan, Elitettan]
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+  /v1/intentions:
+    get:
+      operationId: listIntentions
+      summary: What a clip can be for
+      description: |
+        Our technical profiles, by name. A clip is checked against the profile of its
+        `metadata.intention` only. Send one of these: a clip without one, or with another value, is
+        received but not accepted until we have set its intention ourselves.
+      responses:
+        '200':
+          description: The intentions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [intentions]
+                properties:
+                  intentions:
+                    type: array
+                    items: { type: string }
+                    example: [Graphics with alpha, 'Bumpers, Promos, Commercials', Editorial stories]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /v1/deliveries:
     post:
       operationId: createDelivery
@@ -221,6 +244,14 @@ components:
           maxLength: 100
           description: Preferably one of the sport's leagues from `GET /v1/sports`; other values are accepted.
           example: Fotbollsettan
+        intention:
+          type: string
+          maxLength: 100
+          description: |
+            What the clip is for: one of `GET /v1/intentions`. The clip is checked against that
+            profile only. Optional, but a clip without a valid intention is not accepted until we
+            have set one; another value is noted in `notes`.
+          example: Editorial stories
         editor:
           type: string
           maxLength: 100
@@ -307,26 +338,28 @@ components:
     Technical:
       type: object
       description: |
-        From status `checked`. Whether the file meets at least one of our technical profiles. It can
-        change while the clip waits in our inbox, if our requirements change.
-      required: [accepted, profiles, reasons, probe]
+        From status `checked`. Whether the file meets the technical profile of its intention. It can
+        change while the clip waits in our inbox: if our requirements change, or if we set or change
+        its intention.
+      required: [accepted, intention, reasons, probe]
       properties:
         accepted:
           type: boolean
           description: |
-            True when the file meets at least one profile. A file that does not is kept, not deleted:
-            our editors may still convert it, at some cost in quality. Sending a corrected file is
-            better.
-        profiles:
-          type: array
-          items: { type: string }
-          description: The profiles the file meets.
-          example: [Editorial stories]
+            True when the file meets the profile of its intention. A file that does not is kept, not
+            deleted: our editors may still convert it, at some cost in quality. Sending a corrected
+            file is better.
+        intention:
+          type: string
+          description: The intention it was checked against; empty when it has none.
+          example: Editorial stories
         reasons:
           type: array
           items: { type: string }
-          description: When not accepted, what does not meet our requirements.
-          example: ['Frame rate should be 50']
+          description: |
+            When not accepted, what does not meet the profile, or "Missing valid intention" when the
+            clip has no intention we know.
+          example: ['Frame rate should be 50', 'Max Mbit is 40']
         probe:
           type: object
           description: What we found in the file.

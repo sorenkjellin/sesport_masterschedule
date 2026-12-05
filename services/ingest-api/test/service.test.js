@@ -25,15 +25,17 @@ const SUPPLIERS = loadSuppliers(JSON.stringify({ suppliers: [
   { name: 'Other', keySha256: sha256(OTHER_KEY).toString('hex'), maxBytes: 1000 },
 ] }));
 const ROWS = [['Fotboll', 'Fotbollsettan'], ['Fotboll', 'Elitettan'], ['fotboll', 'Elitettan'], ['Handboll', 'SHE'], ['', 'x']];
-const META = { title: 'Morgondagens Stjärnor 2026', sport: 'fotboll', league: 'elitettan', editor: 'Emil Persson',
+const PROFILE_ROWS = [['Graphics with alpha'], ['Editorial stories'], [''], ['editorial stories']];
+const META = { title: 'Morgondagens Stjärnor 2026', sport: 'fotboll', league: 'elitettan', intention: 'EDITORIAL STORIES', editor: 'Emil Persson',
   description: 'Hela matchen.', rights: { territories: ['SE', 'NO'], platforms: ['linear'], from: '2026-12-05', to: '2027-05-31' } };
-const CFG = { bucket: 'ingest-test', project: 'p', region: 'europe-north1', copyJob: 'ingest-copy', spreadsheetId: 'MS', sportsRange: 'Program!A2:B', inboxFolderId: 'INBOX' };
+const CFG = { bucket: 'ingest-test', project: 'p', region: 'europe-north1', copyJob: 'ingest-copy', spreadsheetId: 'MS', sportsRange: 'Program!A2:B', inboxFolderId: 'INBOX',
+  inboxSpreadsheetId: 'AM' };
 
 async function setup(t, { pushOk = false, clock, drivePuts } = {}) {
   let store;
   let api;
   const copies = [];
-  const g = await fakeGoogle({ sheetRows: ROWS, drivePuts, onJob: (env) => copies.push(copyDelivery(api, store, CFG, env.DELIVERY_ID, { log: () => {}, chunk: 256 * 1024 }).catch(() => {})) });
+  const g = await fakeGoogle({ sheetRows: ROWS, profileRows: PROFILE_ROWS, drivePuts, onJob: (env) => copies.push(copyDelivery(api, store, CFG, env.DELIVERY_ID, { log: () => {}, chunk: 256 * 1024 }).catch(() => {})) });
   api = googleApi({ token: async () => 'token', bases: g.bases });
   store = deliveryStore(api.storage, CFG.bucket);
   const service = deliveryService({ api, store, cfg: CFG, suppliers: SUPPLIERS, verifyPush: async () => pushOk, log: () => {}, now: clock });
@@ -64,12 +66,14 @@ test('a delivery from the guide-written client ends in Inbox/Video, with its met
   const { g, dir, sportway, copies } = await setup(t);
   assert.deepEqual(await sportway.sports(), [
     { name: 'Fotboll', leagues: ['Fotbollsettan', 'Elitettan'] }, { name: 'Handboll', leagues: ['SHE'] }]);
+  assert.deepEqual(await sportway.intentions(), ['Graphics with alpha', 'Editorial stories'], 'Video Profiles, column A');
   const file = clip(dir, 3 * 256 * 1024 + 123);
   const md5 = await client.md5File(file);
   const { created, delivery } = await sportway.announce({ externalId: 'SW-1', filename: path.basename(file), size: fs.statSync(file).size, md5, metadata: META });
   assert.equal(created, true);
   assert.equal(delivery.status, 'awaiting_upload');
-  assert.deepEqual([delivery.metadata.sport, delivery.metadata.league, delivery.notes], ['Fotboll', 'Elitettan', []]);
+  assert.deepEqual([delivery.metadata.sport, delivery.metadata.league, delivery.metadata.intention, delivery.notes],
+    ['Fotboll', 'Elitettan', 'Editorial stories', []], 'spelled as listed');
   assert.equal(delivery.internal, undefined, 'internal fields are not shown');
   assert.match(delivery.uploadUrl, /\/session\//);
 
@@ -88,7 +92,7 @@ test('a delivery from the guide-written client ends in Inbox/Video, with its met
   assert.deepEqual(f.properties, {
     'sesport.delivery': delivery.id, 'sesport.supplier': 'Sportway', 'sesport.externalId': 'SW-1',
     'sesport.title': 'Morgondagens Stjärnor 2026', 'sesport.sport': 'Fotboll', 'sesport.league': 'Elitettan',
-    'sesport.editor': 'Emil Persson', 'sesport.territories': 'SE,NO', 'sesport.platforms': 'linear',
+    'sesport.intention': 'Editorial stories', 'sesport.editor': 'Emil Persson', 'sesport.territories': 'SE,NO', 'sesport.platforms': 'linear',
     'sesport.rightsFrom': '2026-12-05', 'sesport.rightsTo': '2027-05-31' });
   assert.deepEqual(f.data, fs.readFileSync(file));
   assert.equal(g.objects.has(`${CFG.bucket}/uploads/${delivery.id}/${f.name}`), false, 'the upload is deleted from the bucket');
@@ -170,7 +174,7 @@ test('Pub/Sub moves a delivery on without anyone reading it; a push without a va
   assert.equal((await fetch(refused.url + '/internal/uploaded', { method: 'POST', body: '{}' })).status, 403);
 });
 
-test('refusals: no key, bad metadata, too large, wrong type, unknown sport and league as notes', async (t) => {
+test('refusals: no key, bad metadata, too large, wrong type, unknown sport, league and intention as notes', async (t) => {
   const { url, sportway } = await setup(t);
   await assert.rejects(client.deliveryApi({ api: url, key: 'wrong' }).sports(), (e) => e.status === 401);
   await assert.rejects(sportway.announce({ externalId: 'R', filename: 'a.mp4', size: 1, metadata: { title: 'x' } }),
@@ -178,8 +182,11 @@ test('refusals: no key, bad metadata, too large, wrong type, unknown sport and l
   await assert.rejects(sportway.announce({ externalId: 'R', filename: 'a.mp4', size: 16 * 1024 ** 3, metadata: META }), (e) => e.status === 413);
   await assert.rejects(sportway.announce({ externalId: 'R', filename: 'a.mxf', size: 1, metadata: META }), (e) => e.status === 415);
   const { delivery } = await sportway.announce({ externalId: 'R2', filename: 'a.mp4', size: 1,
-    metadata: Object.assign({}, META, { sport: 'Fotboll', league: 'Ftbollsettan' }) });
-  assert.deepEqual(delivery.notes, ['League "Ftbollsettan" is not in our list for Fotboll']);
+    metadata: Object.assign({}, META, { sport: 'Fotboll', league: 'Ftbollsettan', intention: 'Highlights' }) });
+  assert.deepEqual(delivery.notes, ['League "Ftbollsettan" is not in our list for Fotboll',
+    'Intention "Highlights" is not one of ours (GET /v1/intentions): the clip cannot be accepted until we set one']);
+  const none = await sportway.announce({ externalId: 'R3', filename: 'a.mp4', size: 1, metadata: Object.assign({}, META, { intention: undefined }) });
+  assert.deepEqual([none.delivery.metadata.intention, none.delivery.notes], [undefined, []], 'no intention: allowed, no note');
   const bad = await fetch(url + '/v1/deliveries', { method: 'POST', headers: { Authorization: 'Bearer ' + KEY }, body: '{not json' });
   assert.deepEqual([bad.status, await bad.json()], [400, { errors: ['the body is not valid JSON'] }]);
 });
@@ -209,7 +216,7 @@ test('checkNewDelivery follows the OpenAPI rules', () => {
 
 test('every Drive property fits in 124 bytes at the longest values allowed', () => {
   const d = { id: 'dlv_0123456789abcdef', externalId: 'x'.repeat(100), internal: { supplier: 'S'.repeat(40) },
-    metadata: { title: 'ä'.repeat(50), sport: 'x'.repeat(100), league: 'x'.repeat(100), editor: 'x'.repeat(100),
+    metadata: { title: 'ä'.repeat(50), sport: 'x'.repeat(100), league: 'x'.repeat(100), intention: 'x'.repeat(100), editor: 'x'.repeat(100),
       rights: { territories: Array(35).fill('SE'), platforms: ['linear', 'streaming', 'social'], from: '2026-01-01', to: '2027-01-01' } } };
   for (const [k, v] of Object.entries(driveProperties(d))) assert.ok(Buffer.byteLength(k + v) <= 124, `${k} is ${Buffer.byteLength(k + v)} bytes`);
 });

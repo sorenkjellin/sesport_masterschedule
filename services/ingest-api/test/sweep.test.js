@@ -22,36 +22,40 @@ const SECRET = 'callback-secret-callback-secret-0123';
 const META = { title: 'T', sport: 'Fotboll', rights: {} };
 const CFG = { bucket: 'b', project: 'p', region: 'r', copyJob: 'ingest-copy', spreadsheetId: 'MS', sportsRange: 'Program!A2:B',
   inboxFolderId: 'INBOX', inboxSpreadsheetId: 'AM', inboxSheet: 'Video Inbox' };
-const HEADERS = ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', 'Frame rate', 'Width', 'Height', 'Codec',
-  'Mbit', 'Scan', 'Bit depth', 'Alpha', 'Audio', 'Probe status', 'Ready for edit', 'Supplier'];
+const HEADERS = ['Drive file ID', 'Name', 'Drive modified', 'Intention', 'Action', 'Size', 'Duration', 'Frame rate', 'Width', 'Height',
+  'Codec', 'Mbit', 'Scan', 'Bit depth', 'Alpha', 'Audio', 'Probe status', 'Ready for edit'];
 
 /** A Video Inbox row: values by header, notes by header. */
 function row(values, notes = {}) {
   return HEADERS.map((h) => Object.assign({}, values[h] !== undefined ? { formattedValue: String(values[h]) } : {}, notes[h] ? { note: notes[h] } : {}));
 }
 const grid = (...rows) => [HEADERS.map((h) => ({ formattedValue: h })), ...rows];
-const PROBED = { Name: 'clip.mp4', Duration: '0:00:20', 'Frame rate': '23,976', Width: '1920', Height: '1080', Codec: 'H.264 Main',
+const PROBED = { Name: 'clip.mp4', Intention: 'Editorial stories', Duration: '0:00:20', 'Frame rate': '23,976', Width: '1920', Height: '1080', Codec: 'H.264 Main',
   Mbit: '15,5', Scan: 'Progressive', 'Bit depth': '8', Alpha: 'No', Audio: 'stereo (2 ch)', 'Probe status': 'Probed 2026-12-05 10:00' };
 
 test('the verdict is read as Video Inbox shows it', () => {
   const v = verdictsFromGrid(grid(
-    row(Object.assign({ 'Drive file ID': 'ok' }, PROBED), { Name: 'Approved for:\nEditorial stories\nPromos' }),
-    row(Object.assign({ 'Drive file ID': 'no' }, PROBED), { 'Frame rate': 'Frame rate should be 50', Codec: 'Max Mbit is 40 when using H.264\nFrame rate should be 50' }),
+    row(Object.assign({ 'Drive file ID': 'ok' }, PROBED), { Name: 'Approved for: Editorial stories\n\nSupplier: Sportway\nTitle: T' }),
+    row(Object.assign({ 'Drive file ID': 'no' }, PROBED), { 'Frame rate': 'Frame rate should be 50', Mbit: 'Max Mbit is 12\nFrame rate should be 50',
+      Name: 'Supplier: Sportway\nTitle: T' }), // the metadata in the name's note is no reason
+    row(Object.assign({ 'Drive file ID': 'noIntention' }, PROBED, { Intention: 'Highlights' }), { Intention: 'Missing valid intention' }),
     row(Object.assign({ 'Drive file ID': 'unvalidated' }, PROBED)),
     row({ 'Drive file ID': 'queued', Name: 'q.mp4', 'Probe status': 'Queued 2026-12-05 10:00' }),
     row({ 'Drive file ID': 'err', Name: 'e.mp4', 'Probe status': 'Error: ffprobe failed: moov atom not found' }),
     row({ 'Drive file ID': 'txt', Name: 'x.txt', 'Probe status': 'Not a video' }),
     row({}),
   ).map((values) => ({ values })));
-  assert.deepEqual(v.get('ok').technical, { accepted: true, profiles: ['Editorial stories', 'Promos'], reasons: [], probe: {
+  assert.deepEqual(v.get('ok').technical, { accepted: true, intention: 'Editorial stories', reasons: [], probe: {
     duration: '0:00:20', frameRate: 23.976, width: 1920, height: 1080, codec: 'H.264 Main', mbit: 15.5, scan: 'Progressive',
     bitDepth: 8, alpha: 'No', audio: 'stereo (2 ch)', container: 'mp4' } });
-  assert.deepEqual(v.get('no').technical.reasons, ['Frame rate should be 50', 'Max Mbit is 40 when using H.264']);
+  assert.deepEqual(v.get('no').technical.reasons, ['Frame rate should be 50', 'Max Mbit is 12']);
+  assert.deepEqual([v.get('noIntention').technical.accepted, v.get('noIntention').technical.intention, v.get('noIntention').technical.reasons],
+    [false, 'Highlights', ['Missing valid intention']]);
   assert.equal(v.get('no').technical.accepted, false);
   assert.deepEqual([v.get('unvalidated'), v.get('queued')], [{ wait: true }, { wait: true }]);
   assert.deepEqual(v.get('err'), { failed: 'We could not analyse the file (ffprobe failed: moov atom not found).' });
   assert.deepEqual(v.get('txt'), { failed: 'The file is not a video we can read.' });
-  assert.equal(v.size, 6);
+  assert.equal(v.size, 7);
 });
 
 async function setup(t, { callbackSecret = SECRET, answer = () => 200 } = {}) {
@@ -118,10 +122,10 @@ test('the sweep moves a delivery to checked, follows a changed verdict, and clos
   assert.deepEqual([d.technical.accepted, d.technical.reasons, d.technical.probe.frameRate], [false, ['Frame rate should be 50'], 23.976]);
   assert.equal((await sweep()).checked, 0, 'the same verdict is not written again');
 
-  g.inboxGrid = grid(row(Object.assign({ 'Drive file ID': fileId }, PROBED), { Name: 'Approved for:\nEditorial stories' }));
+  g.inboxGrid = grid(row(Object.assign({ 'Drive file ID': fileId }, PROBED), { Name: 'Approved for: Editorial stories' }));
   await sweep();
   d = await sportway.get(id);
-  assert.deepEqual([d.status, d.technical.accepted, d.technical.profiles], ['checked', true, ['Editorial stories']]);
+  assert.deepEqual([d.status, d.technical.accepted, d.technical.intention], ['checked', true, 'Editorial stories']);
 
   g.inboxGrid = grid();
   const left = await sweep();
@@ -153,7 +157,7 @@ test('callbacks: every change is called back, signed; a failed one is retried wi
 
   await sweep();
   assert.equal(calls.length, 1, 'nothing changed: no callback');
-  g.inboxGrid = grid(row(Object.assign({ 'Drive file ID': fileId }, PROBED), { Name: 'Approved for:\nEditorial stories' }));
+  g.inboxGrid = grid(row(Object.assign({ 'Drive file ID': fileId }, PROBED), { Name: 'Approved for: Editorial stories' }));
   await sweep(); // checked, and called back
   assert.equal(JSON.parse(calls[1].body).status, 'checked');
 

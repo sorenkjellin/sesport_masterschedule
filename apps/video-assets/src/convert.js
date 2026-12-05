@@ -104,7 +104,7 @@ function profilesForConversion_() {
   const inbox = ss.getSheetByName('Video Inbox');
   const headers = inbox && inbox.getLastColumn()
     ? inbox.getRange(1, 1, 1, inbox.getLastColumn()).getDisplayValues()[0].map(function (h) { return String(h).trim(); })
-    : INBOX_HEADERS.concat(PROBE_HEADERS);
+    : VIDEO_INBOX_HEADERS.concat(PROBE_HEADERS);
   const profiles = readProfiles_(sheet, headers);
   profiles.names = profiles.columns.map(function (c) { return headers[c.col].toLowerCase(); });
   return profiles;

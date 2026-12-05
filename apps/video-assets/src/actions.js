@@ -1,10 +1,11 @@
-// What to do with a file in an inbox tab: the "Action" column (D) of Video Inbox and Image Inbox.
+// What to do with a file in an inbox tab: the "Action" column of Video Inbox (E) and Image Inbox (D).
 //
 // Its dropdown offers the subfolders of the production folder (Video: VIDEO_FOLDER_ID, Images:
 // IMAGES_FOLDER_ID), read from Drive each time, so a new subfolder shows up without code changes,
 // and "Delete":
-//   Video Inbox: an approved video gets the Video subfolders; a video that failed validation, could
-//                not be probed, or a file that is not a video gets "Delete" only; a video still
+//   Video Inbox: a video approved for its intention gets the Video subfolders and "Delete"; a video
+//                without a valid intention, one that failed validation, could not be probed, or a
+//                file that is not a video gets "Delete" only; a video with a valid intention still
 //                being probed gets no dropdown yet (validation.js sets these).
 //   Image Inbox: images are not validated, so every image gets the Images subfolders.
 // Choosing a subfolder moves the file there, a video with its probe results stored on it as Drive
@@ -98,13 +99,17 @@ function installEditTrigger() {
   Logger.log(`handleEdit installed; it acts as ${Session.getEffectiveUser().getEmail()}`);
 }
 
-// INSTALLABLE EDIT TRIGGER: a choice in an Action column (the inbox tabs, Video Assets), or an
-// edited profile (validation.js).
+// INSTALLABLE EDIT TRIGGER: a choice in an Action column (the inbox tabs, Video Assets), an
+// edited profile, or an intention chosen in Video Inbox (validation.js).
 function handleEdit(e) {
   if (!e || !e.range) return;
   const sheet = e.range.getSheet();
   if (sheet.getName() === PROFILES_SHEET) {
     validateVideoInbox_();
+    return;
+  }
+  if (sheet.getName() === 'Video Inbox' && editsIntention_(sheet, e.range)) {
+    saveIntentions_(sheet, e.range);
     return;
   }
   if (sheet.getName() === VIDEO_SHEET_NAME) {
@@ -124,6 +129,39 @@ function handleEdit(e) {
   const name = sheet.getRange(e.range.getRow(), headers.indexOf('Name') + 1).getDisplayValue();
   toast_(choice === DELETE_CHOICE ? `Deleting "${name}"…` : `Moving "${name}" to ${choice}…`, list.sheet, 5);
   runInboxAction_(list, sheet, e.range.getRow(), choice);
+}
+
+/** Whether range (an edit in Video Inbox) touches the Intention column below the header. */
+function editsIntention_(sheet, range) {
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+  const col = headers.indexOf(INTENTION_HEADER) + 1;
+  return col > 0 && range.getColumn() <= col && range.getLastColumn() >= col && range.getLastRow() >= 2;
+}
+
+/**
+ * Stores the intentions in range's rows of Video Inbox on their files (Drive property
+ * sesport.intention; an emptied cell removes it), so a rebuild keeps them, then validates. Pasting
+ * several at once works too.
+ */
+function saveIntentions_(sheet, range) {
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+  const col = headers.indexOf(INTENTION_HEADER) + 1;
+  const from = Math.max(2, range.getRow());
+  const n = range.getLastRow() - from + 1;
+  const ids = sheet.getRange(from, 1, n, 1).getDisplayValues();
+  const intentions = sheet.getRange(from, col, n, 1).getDisplayValues();
+  ids.forEach(function (id, i) {
+    if (!id[0]) return;
+    const value = String(intentions[i][0]).trim();
+    const props = {};
+    props[INTENTION_PROPERTY] = value ? value.slice(0, 100) : null;
+    try {
+      setDriveProperties_(id[0], props);
+    } catch (e) {
+      console.log(`The intention of ${id[0]} was not stored on the file: ${e.message}`);
+    }
+  });
+  validateVideoInbox_();
 }
 
 /** Who made an edit: the event's user (installable triggers in the domain), else the script's users. */

@@ -29,9 +29,9 @@ Action column.
       upload (switch Wi-Fi off for half a minute). *Expect:* the client says the connection broke,
       resumes where it was, and the delivery ends `in_inbox` with the whole file.
 - [ ] **6. The metadata in Video Inbox and the mail.** Deliver a clip with all fields filled.
-      *Expect:* its row in Video Inbox has Supplier, Title, Sport, League, Rights (one line, e.g.
-      "SE · linear, streaming · 2026-12-05 – 2027-05-31"), Editor and Description in R–X; a clip
-      uploaded by hand has them empty. The new-asset mail has "Delivered by: Sportway (…)", the
+      *Expect:* its Intention (D) is the one delivered; the note on its name has Supplier, Title,
+      Sport, League, Rights (one line, e.g. "SE · linear, streaming · 2026-12-05 – 2027-05-31"),
+      Editor and Description, a line each; a clip uploaded by hand has no such note. The new-asset mail has "Delivered by: Sportway (…)", the
       title and the sport under the file.
 
 ## Phase 3: the verdict and callbacks
@@ -39,7 +39,7 @@ Action column.
 - [x] **7. The verdict.** Deliver a 23.976 fps clip, then `upload.js status <id>` a few minutes
       later. *Expect:* `checked`, `accepted: false`, the reasons Video Inbox shows on the clip
       ("Frame rate should be 50"), and `probe` matching its columns. A clip that meets a profile:
-      `accepted: true` with the profile's name.
+      `accepted: true` with the profile's name. (Passed before intentions; test 11 covers them.)
 - [x] **8. The verdict follows the profiles.** Change a profile so the clip passes (or fails).
       *Expect:* within a couple of minutes the delivery's `technical` says so too.
 - [ ] **9. Callbacks.** Deliver with a `callbackUrl` you can watch (e.g. a webhook.site address).
@@ -47,4 +47,17 @@ Action column.
       that checks out with the callback secret (the guide's Node or Python snippet).
 - [x] **10. Leaving the inbox.** Move or delete the clip with the Action column. *Expect:* the
       delivery keeps its last verdict; no more callbacks.
+
+## Intentions
+
+- [ ] **11. Deliver with an intention.** Start the client without `--metadata`. *Expect:* it lists
+      the intentions (Video Profiles, column A) to pick from by number. After the verdict, `status`
+      shows `accepted` for that intention, or the reasons from that profile only.
+- [ ] **12. No intention, or an unknown one.** Deliver one clip without an intention and one with
+      "Highlights". *Expect:* the second's `notes` say "Intention "Highlights" is not one of ours …";
+      both end `checked`, not accepted, reason "Missing valid intention".
+- [ ] **13. We set the intention.** For the clip from 12, choose an intention in Video Inbox.
+      *Expect:* within a couple of minutes, `status` shows the verdict for that intention.
+- [ ] **14. `GET /v1/intentions`.** `curl -s -H "Authorization: Bearer $KEY" $API/v1/intentions`.
+      *Expect:* the Video Profiles' names; a profile added in the sheet appears within 5 minutes.
 

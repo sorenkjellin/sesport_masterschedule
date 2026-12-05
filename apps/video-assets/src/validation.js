@@ -1,44 +1,80 @@
-// Video validation: which of the profiles in "Video Profiles" each probed video in "Video Inbox"
-// meets.
+// Video validation: whether each probed video in "Video Inbox" meets the profile of its intention.
 //
-// "Video Profiles" has a row per profile: its name in column A, then rules under headers that name
-// Video Inbox columns. "Min <column>" and "Max <column>" are limits (Max duration, Min MBit, Max
-// Mbit); other headers must match a Video Inbox header (Frame rate, Codec, Audio …). Upper and
-// lower case do not matter. A rule is a value, or values separated by "/" ("8/10",
+// "Video Profiles" has a row per profile: its name (an intention) in column A, then rules under
+// headers that name Video Inbox columns. "Min <column>" and "Max <column>" are limits (Max duration,
+// Min MBit, Max Mbit); other headers must match a Video Inbox header (Frame rate, Codec, Audio …).
+// Upper and lower case do not matter. A rule is a value, or values separated by "/" ("8/10",
 // "none / stereo (2 ch)"); in text, * stands for any text ("ProRes 422*" allows ProRes 422, 422 HQ,
 // 422 LT …); an empty cell allows anything. Profiles can be added at any time.
 //
-// In "Video Inbox", for each probed video:
-//   approved for one or more profiles: a note on its name, "Approved for:" and the profiles, one
-//   per line;
-//   approved for none: the row is greyed out, and the cells that make it fail are light red, with
-//   a note saying why:
-//     a rule all profiles share ("global"):      "Frame rate should be 50"
-//     a codec no profile allows:                 "DNxHD is not an allowed codec."
-//     what the profiles with its codec require:  "Max duration is 0:01:30 when using ProRes 422"
-//   When each property is allowed by some profile with the codec, but no profile allows them all,
-//   the properties the nearest profile (fewest failures) does not allow are marked, naming it.
+// A video's Intention (column D, inbox.js) says what it is for: one of the profiles, chosen from a
+// dropdown of them (any text is kept, with a warning). It is validated against that profile only.
+// In "Video Inbox":
+//   an intention that is no profile (or none): the Intention cell is light red, with the note
+//     "Missing valid intention", and the video can only be deleted;
+//   a probed video that meets its profile: the first line of the note on its name says
+//     "Approved for: <intention>" (the delivery's metadata follows, inbox.js), and it may go to any
+//     Video subfolder;
+//   a probed video that does not: the row is greyed out, and the cells that make it fail are light
+//     red, with a note saying what the profile requires: "Frame rate should be 50",
+//     "Max Mbit is 40"; it can only be deleted.
 //
-// It also sets each video's Action dropdown (actions.js).
+// It also sets each video's Action dropdown (actions.js) and the Intention dropdowns.
 //
-// Runs when Video Inbox is rebuilt, when a profile is edited (handleEdit), from Inkorg → Validera
-// videor, and from the asset watcher's runs (every minute, to pick up new probe results), which only
-// validate when something changed since the last validation (validateIfChanged_).
+// Runs when Video Inbox is rebuilt, when a profile or an intention is edited (handleEdit), from
+// Inkorg → Validera videor, and from the asset watcher's runs (every minute, to pick up new probe
+// results), which only validate when something changed since the last validation (validateIfChanged_).
 
 const PROFILES_SHEET = 'Video Profiles';
 // The Script Property holding the fingerprint of what was last validated (validationFingerprint_).
 const VALIDATION_STATE_KEY = 'VALIDATION_FINGERPRINT';
 const VALIDATION_COLORS = { greyBackground: '#efefef', greyText: '#666666', red: '#f4cccc' };
+const APPROVED_PREFIX = 'Approved for: ';
+const MISSING_INTENTION = 'Missing valid intention';
 
 /** Menu: Inkorg → Validera videor. */
 function validateVideoInbox() {
   const r = validateVideoInbox_();
-  toast_(r.skipped ? r.skipped : `${r.approved} godkända, ${r.failed} underkända, ${r.unprobed} ej analyserade`, 'Validering');
+  toast_(r.skipped ? r.skipped
+    : `${r.approved} godkända, ${r.failed} underkända, ${r.noIntention} utan giltig avsikt, ${r.unprobed} ej analyserade`, 'Validering');
+}
+
+/** The intention a video is approved for, from the note on its name; '' when it is not. */
+function approvedFor_(note) {
+  const first = String(note || '').split('\n')[0];
+  return first.indexOf(APPROVED_PREFIX) === 0 ? first.slice(APPROVED_PREFIX.length).trim() : '';
 }
 
 /**
- * Validates every probed video in Video Inbox against Video Profiles and marks the results.
- * Returns { approved, failed, unprobed } counts, or { skipped: why } when there is nothing to do.
+ * The note on a video's name: "Approved for: <intention>" when approved, then the delivery's
+ * metadata (inbox.js), after an empty line.
+ */
+function nameNote_(approved, metadata) {
+  const parts = [];
+  if (approved) parts.push(APPROVED_PREFIX + approved);
+  if (metadata) parts.push(metadata);
+  return parts.join('\n\n');
+}
+
+/** The delivery's metadata in a name's note (what nameNote_ put after the approval). */
+function metadataOfNote_(note) {
+  const text = String(note || '');
+  if (!/^Approved for:/.test(text)) return text;
+  const at = text.indexOf('\n\n');
+  return at < 0 ? '' : text.slice(at + 2);
+}
+
+/** The profile (of readProfiles_) named intention, ignoring case and spaces around it, or null. */
+function profileFor_(profiles, intention) {
+  const name = String(intention || '').trim().toLowerCase();
+  if (!name) return null;
+  return profiles.list.filter(function (p) { return p.name.toLowerCase() === name; })[0] || null;
+}
+
+/**
+ * Validates every probed video in Video Inbox against its intention's profile and marks the
+ * results. Returns { approved, failed, noIntention, unprobed } counts, or { skipped: why } when there
+ * is nothing to do.
  */
 function validateVideoInbox_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -46,19 +82,23 @@ function validateVideoInbox_() {
   const profileSheet = ss.getSheetByName(PROFILES_SHEET);
   if (!inbox || inbox.getLastRow() < 2) return { skipped: 'Video Inbox är tom' };
   if (!profileSheet) return { skipped: `Ingen flik "${PROFILES_SHEET}"` };
+  const width = inbox.getLastColumn();
+  const headers = inbox.getRange(1, 1, 1, width).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
+  const intentionCol = headers.indexOf(INTENTION_HEADER);
+  if (intentionCol < 0) return { skipped: 'Video Inbox har ingen kolumn "Intention": uppdatera inkorgarna' };
   // What is validated now, so the watcher can tell when there is something new (validateIfChanged_).
   const fingerprint = validationFingerprint_();
 
-  const width = inbox.getLastColumn();
   const n = inbox.getLastRow() - 1;
-  const headers = inbox.getRange(1, 1, 1, width).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
   const profiles = readProfiles_(profileSheet, headers);
   const cells = readCells_(inbox.getRange(2, 1, n, width));
   const nameCol = headers.indexOf('Name');
   const statusCol = headers.indexOf('Probe status');
+  const oldNotes = nameCol >= 0 ? inbox.getRange(2, nameCol + 1, n, 1).getNotes() : [];
 
-  // The Action dropdown (actions.js): an approved video may go to any Video subfolder; anything else
-  // that is done (failed, not probeable, not a video) can only be deleted.
+  // The Action dropdown (actions.js): an approved video may go to any Video subfolder, or be
+  // deleted; anything else that is done (failed, no valid intention, not probeable, not a video)
+  // can only be deleted.
   let folders = [];
   try {
     folders = productionFolderNames_(INBOX_LISTS.filter(function (l) { return l.probe; })[0]);
@@ -69,27 +109,37 @@ function validateVideoInbox_() {
   const fontColors = [];
   const notes = [];
   const choices = [];
-  const counts = { approved: 0, failed: 0, unprobed: 0 };
-  cells.forEach(function (row) {
+  const counts = { approved: 0, failed: 0, noIntention: 0, unprobed: 0 };
+  cells.forEach(function (row, r) {
     const bg = row.map(function () { return null; });
     const fc = row.map(function () { return null; });
     const nt = row.map(function () { return ''; });
     backgrounds.push(bg); fontColors.push(fc); notes.push(nt);
+    const metadata = nameCol >= 0 ? metadataOfNote_(oldNotes[r][0]) : '';
+    if (nameCol >= 0) nt[nameCol] = metadata;
     const status = row[statusCol].text;
     if (/^(Error|Not a video)/.test(status)) { choices.push([DELETE_CHOICE]); counts.unprobed++; return; }
-    if (!/^Probed/.test(status) || !profiles.list.length) { choices.push([]); counts.unprobed++; return; }
-    const result = validateAsset_(row, profiles);
-    if (result.approved.length) {
+    const profile = profileFor_(profiles, row[intentionCol].text);
+    if (!profile) {
+      bg[intentionCol] = VALIDATION_COLORS.red;
+      nt[intentionCol] = MISSING_INTENTION;
+      choices.push([DELETE_CHOICE]);
+      counts.noIntention++;
+      return;
+    }
+    if (!/^Probed/.test(status)) { choices.push([]); counts.unprobed++; return; }
+    const problems = checkProfile_(row, profiles, profile);
+    if (!problems.length) {
       counts.approved++;
-      choices.push(folders);
-      if (nameCol >= 0) nt[nameCol] = 'Approved for:\n' + result.approved.join('\n');
+      choices.push(folders.concat([DELETE_CHOICE]));
+      if (nameCol >= 0) nt[nameCol] = nameNote_(profile.name, metadata);
       return;
     }
     choices.push([DELETE_CHOICE]);
     counts.failed++;
     bg.fill(VALIDATION_COLORS.greyBackground);
     fc.fill(VALIDATION_COLORS.greyText);
-    result.problems.forEach(function (p) {
+    problems.forEach(function (p) {
       bg[p.col] = VALIDATION_COLORS.red;
       nt[p.col] = nt[p.col] ? nt[p.col] + '\n' + p.note : p.note;
     });
@@ -97,8 +147,20 @@ function validateVideoInbox_() {
   const range = inbox.getRange(2, 1, n, width);
   range.setBackgrounds(backgrounds).setFontColors(fontColors).setNotes(notes);
   setActionDropdowns_(inbox, choices, n + 1);
+  setIntentionDropdowns_(inbox, intentionCol + 1, n, profiles.list.map(function (p) { return p.name; }));
   PropertiesService.getScriptProperties().setProperty(VALIDATION_STATE_KEY, fingerprint);
   return counts;
+}
+
+/**
+ * The Intention dropdown on rows 2 .. n + 1: the profiles' names. Any other text is kept (shown
+ * with a warning): validation marks it.
+ */
+function setIntentionDropdowns_(sheet, col, n, names) {
+  const range = sheet.getRange(2, col, n, 1);
+  if (!names.length) { range.clearDataValidations(); return; }
+  const rule = SpreadsheetApp.newDataValidation().requireValueInList(names, true).setAllowInvalid(true).build();
+  range.setDataValidations(Array.from({ length: n }, function () { return [rule]; }));
 }
 
 /**
@@ -236,67 +298,16 @@ function ruleText_(rule, header) {
 }
 
 /**
- * One video (a row from readCells_) against the profiles: { approved: [profile names],
- * problems: [{ col (in Video Inbox), note }] } (problems only when no profile approves it).
+ * One video (a row from readCells_) against one profile (of profiles): what it does not meet, as
+ * [{ col (in Video Inbox), note }]; [] when it meets it all. Notes: "Frame rate should be 50",
+ * "Max Mbit is 40".
  */
-function validateAsset_(row, profiles) {
-  const cols = profiles.columns;
-  const value = function (i) { return row[cols[i].col].value; };
-  const failsIn = function (p) {
-    return cols.map(function (c, i) { return i; }).filter(function (i) { return !meetsRule_(value(i), p.rules[i], cols[i].bound); });
-  };
-  const approved = profiles.list.filter(function (p) { return !failsIn(p).length; }).map(function (p) { return p.name; });
-  if (approved.length) return { approved: approved, problems: [] };
-
+function checkProfile_(row, profiles, profile) {
   const problems = [];
-  const same = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
-  // Global rules: every profile has the same one.
-  const global = cols.map(function (c, i) {
-    const first = profiles.list[0].rules[i];
-    return !!first && profiles.list.every(function (p) { return same(p.rules[i], first); });
+  profiles.columns.forEach(function (c, i) {
+    const rule = profile.rules[i];
+    if (meetsRule_(row[c.col].value, rule, c.bound)) return;
+    problems.push({ col: c.col, note: `${c.header} ${c.bound ? 'is' : 'should be'} ${ruleText_(rule, c.header)}` });
   });
-  global.forEach(function (isGlobal, i) {
-    if (isGlobal && !meetsRule_(value(i), profiles.list[0].rules[i], cols[i].bound)) {
-      problems.push({ col: cols[i].col, note: `${cols[i].header} should be ${ruleText_(profiles.list[0].rules[i], cols[i].header)}` });
-    }
-  });
-
-  // The codec decides which profiles are compared.
-  const codecAt = cols.findIndex(function (c) { return !c.bound && /^codec$/i.test(c.header); });
-  if (codecAt < 0 || global[codecAt]) return { approved: [], problems: problems };
-  const codec = value(codecAt);
-  const withCodec = profiles.list.filter(function (p) { return meetsRule_(codec, p.rules[codecAt], null); });
-  if (!withCodec.length) {
-    problems.push({ col: cols[codecAt].col, note: `${codec} is not an allowed codec.` });
-    return { approved: [], problems: problems };
-  }
-
-  // A property no profile with this codec allows: what they allow, as one rule (the widest limit,
-  // or every allowed value).
-  cols.forEach(function (c, i) {
-    if (global[i] || i === codecAt) return;
-    const rules = withCodec.map(function (p) { return p.rules[i]; });
-    if (rules.some(function (r) { return !r; })) return; // one of them allows anything
-    if (rules.some(function (r) { return meetsRule_(value(i), r, c.bound); })) return;
-    let allowed;
-    if (c.bound) {
-      const limits = rules.map(function (r) { return r[0]; });
-      allowed = [c.bound === 'min' ? Math.min.apply(null, limits) : Math.max.apply(null, limits)];
-    } else {
-      allowed = [];
-      rules.forEach(function (r) { r.forEach(function (v) { if (!allowed.some(function (a) { return same(a, v); })) allowed.push(v); }); });
-    }
-    problems.push({ col: c.col, note: `${c.header} is ${ruleText_(allowed, c.header)} when using ${codec}` });
-  });
-  if (problems.length) return { approved: [], problems: problems };
-
-  // Every property is allowed by some profile with the codec, but none allows them all: mark what
-  // the nearest one (fewest failures) does not allow.
-  const nearest = withCodec.map(function (p) { return { p: p, fails: failsIn(p) }; })
-    .sort(function (a, b) { return a.fails.length - b.fails.length; })[0];
-  nearest.fails.forEach(function (i) {
-    problems.push({ col: cols[i].col,
-      note: `${cols[i].header} is ${ruleText_(nearest.p.rules[i], cols[i].header)} when using ${codec} (${nearest.p.name})` });
-  });
-  return { approved: [], problems: problems };
+  return problems;
 }

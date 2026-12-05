@@ -30,12 +30,33 @@ DMC is staffed.
 
 ## Validation
 
-- [ ] **12. One clip per profile.** *Expect:* "Approved for:" with the right profiles on each.
-- [ ] **13. A shared rule broken** (e.g. 25 fps). *Expect:* the row grey, Frame rate light red,
-      note "Frame rate should be 50".
-- [ ] **14. Too long, or the wrong bitrate, for its codec.** *Expect:* notes such as "Max duration
-      is … when using …" or "Max Mbit is … when using …".
+Each clip is validated against the profile of its Intention (column D) only (since 2026-12-05).
+
+- [ ] **79. The new layout.** After the deploy, Inkorg → Uppdatera inkorgarna. *Expect:* Video
+      Inbox has Intention (D) before Action (E); Size is F, the probe G–Q, Ready for edit R, and
+      nothing right of R (the old Supplier … Description columns are gone, with their colours).
+- [ ] **80. No intention.** A clip uploaded by hand. *Expect:* Intention light red with the note
+      "Missing valid intention"; Action offers only Delete.
+- [ ] **81. Choose an intention.** Pick one from the Intention dropdown (the Video Profiles'
+      names). *Expect:* within seconds, the clip is validated against that profile: "Approved for:
+      <intention>" on its name and the Video subfolders and Delete in Action, or the failing cells
+      marked. Inkorg → Uppdatera inkorgarna keeps the choice.
+- [ ] **82. Another value.** Type a name that is no profile. *Expect:* kept, with Sheets' warning
+      triangle; Intention red, "Missing valid intention", Delete only. Emptying the cell does the
+      same.
+- [ ] **12. One clip per profile.** Give each clip the intention it meets. *Expect:* "Approved for:
+      <intention>" on each.
+- [ ] **13. A rule broken** (e.g. 25 fps). *Expect:* the row grey, Frame rate light red, note
+      "Frame rate should be 50".
+- [ ] **14. Too long, or the wrong bitrate, for its intention.** *Expect:* notes such as "Max
+      duration is 2:00:00" or "Max Mbit is 40".
+- [ ] **83. The same clip, two intentions.** A clip that meets one profile but not another (e.g.
+      60 s of ProRes 422: too long for Graphics, fine for Promos). *Expect:* switching its
+      intention switches the verdict.
 - [ ] **15. Edit a profile** (e.g. Max Mbit). *Expect:* the videos are validated again at once.
+- [ ] **84. A delivered clip's metadata.** Hover over the name of a clip delivered through the
+      ingest API. *Expect:* "Approved for: …" (when approved), an empty line, then Supplier, Title,
+      Sport, League, Rights, Editor and Description, a line each; empty ones left out.
 
 ## The Action column
 

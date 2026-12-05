@@ -553,7 +553,9 @@ test('runPostDeployTests lists the Script Properties by name and warns about unu
 // --- Inbox tabs ------------------------------------------------------------------------------------
 
 const PROBE_COLUMNS = ['Frame rate', 'Width', 'Height', 'Codec', 'Mbit', 'Scan', 'Bit depth', 'Alpha', 'Audio', 'Probe status'];
-const DELIVERY_COLUMNS = ['Supplier', 'Title', 'Sport', 'League', 'Rights', 'Editor', 'Description'];
+// Video Inbox's columns: A-F, the probe's (G-Q), Ready for edit (R).
+const VIDEO_INBOX_COLUMNS = ['Drive file ID', 'Name', 'Drive modified', 'Intention', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS,
+  'Ready for edit'];
 const MINUTE_AGO = Date.now() - 60000;
 const LONG_AGO = Date.now() - 30 * 86400000;
 
@@ -601,16 +603,16 @@ test('a new file in Inbox/Video lists all of Inbox/Video in "Video Inbox", sorte
   gas.checkForNewAssets();
   assert.equal(gas.fakes.mail.length, 1, 'the mail still goes out');
   const rows = tab('Video Inbox');
-  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready for edit', ...DELIVERY_COLUMNS]);
-  assert.deepEqual(rows.slice(1).map((r) => [r[0], r[1], r[5]]), [
+  assert.deepEqual(rows[0], VIDEO_INBOX_COLUMNS);
+  assert.deepEqual(rows.slice(1).map((r) => [r[0], r[1], r[6]]), [
     ['v1', 'a.mp4', 2 / 86400], // Drive's 2000 ms, as a Sheets duration (until probed)
     ['v2', 'b.mov', 2 / 86400],
     ['v3', 'c.mp4', 2 / 86400],
     ['n1', 'notes.txt', ''], // every file is listed; only videos get a duration
   ]);
-  const shown = gas.SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Video Inbox').getRange(2, 6, 1, 1).getDisplayValues();
+  const shown = gas.SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Video Inbox').getRange(2, 7, 1, 1).getDisplayValues();
   assert.deepEqual(shown, [['0:00:02']], 'shown as h:mm:ss');
-  assert.equal(rows[2][4], '2048');
+  assert.equal(rows[2][5], '2048');
   assert.equal(tab('Image Inbox'), null, 'Images had nothing new');
   assert.ok(gas.fakes.logs.includes('Video Inbox: 4 files'));
 });
@@ -623,10 +625,11 @@ const DELIVERED = {
   'sesport.rightsFrom': '2026-12-05', 'sesport.rightsTo': '2027-05-31',
 };
 
-test('a clip delivered through the ingest API shows its metadata in Video Inbox, and the mail says who sent it', () => {
+test('a clip delivered through the ingest API has its metadata in the note on its name, and the mail says who sent it', () => {
   const { gas, tab } = inboxProject({
     video: [
-      { id: 'v1', name: 'delivered.mp4', mimeType: 'video/mp4', created: MINUTE_AGO, properties: DELIVERED, description: 'Hela matchen.' },
+      { id: 'v1', name: 'delivered.mp4', mimeType: 'video/mp4', created: MINUTE_AGO,
+        properties: Object.assign({ 'sesport.intention': 'Editorial stories' }, DELIVERED), description: 'Hela matchen.' },
       { id: 'v2', name: 'all-rights.mp4', mimeType: 'video/mp4', created: LONG_AGO,
         properties: { 'sesport.delivery': 'dlv_1', 'sesport.supplier': 'Sportway', 'sesport.title': 'T', 'sesport.sport': 'Handboll' } },
       { id: 'v3', name: 'by-hand.mp4', mimeType: 'video/mp4', created: LONG_AGO, properties: { 'sesport.codec': 'H.264' }, description: 'notes' },
@@ -634,13 +637,13 @@ test('a clip delivered through the ingest API shows its metadata in Video Inbox,
   });
   gas.checkForNewAssets();
   const rows = tab('Video Inbox');
-  const at = rows[0].indexOf('Supplier');
-  assert.equal(at, 17, 'R, after Ready for edit');
-  assert.deepEqual(rows.slice(1).map((r) => [r[1], ...r.slice(at)]), [
-    ['all-rights.mp4', 'Sportway', 'T', 'Handboll', '', 'All', '', ''],
-    ['by-hand.mp4', '', '', '', '', '', '', 'notes'],
-    ['delivered.mp4', 'Sportway', 'Morgondagens Stjärnor 2026', 'Fotboll', 'Fotbollsettan',
-      'SE, NO · linear, streaming · 2026-12-05 – 2027-05-31', 'Emil Persson', 'Hela matchen.'],
+  assert.deepEqual(rows[0], VIDEO_INBOX_COLUMNS, 'no columns of their own');
+  const inbox = gas.SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Video Inbox');
+  assert.deepEqual(rows.slice(1).map((r, i) => [r[1], r[3], inbox.notes.get(`${i + 1},1`) || '']), [
+    ['all-rights.mp4', '', 'Supplier: Sportway\nTitle: T\nSport: Handboll\nRights: All'],
+    ['by-hand.mp4', '', ''],
+    ['delivered.mp4', 'Editorial stories', 'Supplier: Sportway\nTitle: Morgondagens Stjärnor 2026\nSport: Fotboll\nLeague: Fotbollsettan\n'
+      + 'Rights: SE, NO · linear, streaming · 2026-12-05 – 2027-05-31\nEditor: Emil Persson\nDescription: Hela matchen.'],
   ]);
   const [mail] = gas.fakes.mail;
   assert.match(mail.body, /1\. delivered\.mp4\n(.*\n){4}     • Delivered by: Sportway \(SW-1\)\n     • Title: Morgondagens Stjärnor 2026\n     • Sport: Fotboll, Fotbollsettan\n/);
@@ -766,7 +769,7 @@ test('a new file directly in Inbox gives the usual mail, with nothing about the 
 // --- Probing the videos in Video Inbox (mediaProbe.js) ------------------------------------------------
 
 const runRequests = (gas) => gas.fakes.urlFetch.requests.filter((r) => r.url.endsWith(':run'));
-const O = 15; // "Probe status", column P
+const O = 16; // "Probe status", column Q
 
 test('the videos not probed yet are sent to the probe job, one execution, and marked Queued', () => {
   const { gas, tab } = inboxProject({ video: [
@@ -801,13 +804,12 @@ test('probe results stay with their video when the tab is rebuilt, and probed vi
   ] });
   gas.refreshInboxLists();
   const rows = tab('Video Inbox');
-  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready for edit', ...DELIVERY_COLUMNS]);
-  assert.deepEqual(rows[2].slice(0, 1).concat(rows[2].slice(6)),
-    ['v9', '25', 1920, 1080, 'ProRes 422 HQ', '', 'Interlaced TFF', 10, 'No', '8 × mono (8 ch)', 'Probed 2026-11-21 17:02', '',
-      ...DELIVERY_COLUMNS.map(() => '')],
+  assert.deepEqual(rows[0], VIDEO_INBOX_COLUMNS);
+  assert.deepEqual(rows[2].slice(0, 1).concat(rows[2].slice(7)),
+    ['v9', '25', 1920, 1080, 'ProRes 422 HQ', '', 'Interlaced TFF', 10, 'No', '8 × mono (8 ch)', 'Probed 2026-11-21 17:02', ''],
     'z.mov moved down a row with its results, each under its header; no Mbit until probed again');
   assert.match(rows[1][O], /^Queued /);
-  assert.equal(rows[1][9], '', 'a.mov has no results yet');
+  assert.equal(rows[1][10], '', 'a.mov has no results yet');
   assert.ok(!rows[3] || rows[3].every((c) => c === ''), 'the row of the file that is gone is cleared');
   assert.equal(JSON.parse(runRequests(gas)[0].options.payload).overrides.containerOverrides[0].env[0].value, 'v1');
 });
@@ -869,7 +871,7 @@ test('Duration: Drive\'s until the probe has written its own, which is then kept
   ] });
   gas.refreshInboxLists();
   const rows = tab('Video Inbox').slice(1);
-  assert.deepEqual(rows.map((r) => [r[0], r[5]]), [
+  assert.deepEqual(rows.map((r) => [r[0], r[6]]), [
     ['v1', 14 / 86400], // the probe's (an older timecode, 0:00:14:12, frames dropped), not Drive's 2 s
     ['m2', ''],         // nothing from Drive for MXF: the probe fills it in
     ['v3', 2 / 86400],  // Drive's, until probed
@@ -923,13 +925,13 @@ test('a probed duration survives rebuilds as a duration: read as shown (h:mm:ss)
   gas.refreshInboxLists();
   const sheet = gas.SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Video Inbox');
   // The job writes 1:30:05 (as a number, RAW); Apps Script would read it back as a Date.
-  sheet.getRange(2, 6).setValue(5405 / 86400);
-  sheet.getRange(2, 16).setValue('Probed 2026-11-21 18:00');
+  sheet.getRange(2, 7).setValue(5405 / 86400);
+  sheet.getRange(2, 17).setValue('Probed 2026-11-21 18:00');
   gas.refreshInboxLists();
   gas.refreshInboxLists();
-  assert.equal(tab('Video Inbox')[1][5], 5405 / 86400);
-  assert.deepEqual(sheet.getRange(2, 6).getDisplayValues(), [['1:30:05']]);
-  assert.equal(sheet.formats.get('1,5'), '[h]:mm:ss');
+  assert.equal(tab('Video Inbox')[1][6], 5405 / 86400);
+  assert.deepEqual(sheet.getRange(2, 7).getDisplayValues(), [['1:30:05']]);
+  assert.equal(sheet.formats.get('1,6'), '[h]:mm:ss');
 });
 
 test('Video Assets: Drive\'s duration as a Sheets duration, in whole seconds', () => {
@@ -972,18 +974,20 @@ const PROFILES = [
   ['Editorial short stories', '0:15:00', 50, 1920, 1080, 'H.264 Main', 35, 50, 'Progressive', 8, 'No', 'stereo (2 ch)'],
   ['Editorial', '2:00:00', 50, 1920, 1080, 'H.264 Main', 25, 40, 'Progressive', 8, 'No', 'stereo (2 ch)'],
 ];
-const INBOX_COLUMNS = ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS];
+const INBOX_COLUMNS = VIDEO_INBOX_COLUMNS.slice(0, -1); // without Ready for edit
 
-// A probed video as Video Inbox holds it: o overrides a valid "Graphics" ProRes 422 clip.
+// A probed video as Video Inbox holds it: o overrides a valid "Graphics" ProRes 422 clip, with
+// Graphics as its intention.
 function probedVideo(id, o = {}) {
-  const v = Object.assign({ seconds: 20, fps: 50, w: 1920, h: 1080, codec: 'ProRes 422', mbit: 80, scan: 'Progressive',
-    bits: 10, alpha: 'No', audio: 'stereo (2 ch)', status: 'Probed 2026-11-21 18:00' }, o);
-  return [id, id + '.mov', '', '', '1', v.seconds / 86400, v.fps, v.w, v.h, v.codec, v.mbit, v.scan, v.bits, v.alpha, v.audio, v.status];
+  const v = Object.assign({ intention: 'Graphics', seconds: 20, fps: 50, w: 1920, h: 1080, codec: 'ProRes 422', mbit: 80,
+    scan: 'Progressive', bits: 10, alpha: 'No', audio: 'stereo (2 ch)', status: 'Probed 2026-11-21 18:00' }, o);
+  return [id, id + '.mov', '', v.intention, '', '1', v.seconds / 86400, v.fps, v.w, v.h, v.codec, v.mbit, v.scan, v.bits, v.alpha,
+    v.audio, v.status];
 }
 
 function validationProject(videos, profiles = PROFILES) {
   const inbox = new FakeSheet('Video Inbox', [INBOX_COLUMNS, ...videos]);
-  videos.forEach((_, i) => inbox.formats.set(`${i + 1},5`, '[h]:mm:ss'));
+  videos.forEach((_, i) => inbox.formats.set(`${i + 1},6`, '[h]:mm:ss'));
   const profileSheet = new FakeSheet('Video Profiles', [PROFILE_HEADERS, ...profiles]);
   const gas = load(FILES, { spreadsheet: fakeSpreadsheet([inbox, profileSheet], 'spreadsheet-id', 'seSPORT AssetManager'),
     properties: PRODUCTION_PROPERTIES, folders: productionFolders() });
@@ -1009,59 +1013,84 @@ const failed = (red) => {
   return out;
 };
 
-test('a video meeting profiles gets a note on its name listing them, and no colours', () => {
+test('a video meeting its intention\'s profile gets "Approved for: <intention>" on its name, and no colours', () => {
   const { gas, inbox, marks } = validationProject([
-    probedVideo('g'), // 20 s, 80 Mbit ProRes 422: Graphics and Promos
-    probedVideo('a', { codec: 'ProRes 4444', alpha: 'Yes', mbit: 120, seconds: 10, audio: 'none' }),
-    probedVideo('e', { codec: 'H.264 Main', bits: 8, mbit: 38, seconds: 600 }), // both editorial profiles
+    probedVideo('g'), // 20 s, 80 Mbit ProRes 422: Graphics
+    probedVideo('a', { intention: 'Graphics with alpha', codec: 'ProRes 4444', alpha: 'Yes', mbit: 120, seconds: 10, audio: 'none' }),
+    probedVideo('e', { intention: 'editorial ', codec: 'H.264 Main', bits: 8, mbit: 38, seconds: 600 }), // case and spaces do not matter
   ]);
-  assert.deepEqual(plain(gas.validateVideoInbox_()), { approved: 3, failed: 0, unprobed: 0 });
-  assert.deepEqual(marks(1), { Name: 'Approved for:\nGraphics\nPromos / Commercials' });
-  assert.deepEqual(marks(2), { Name: 'Approved for:\nGraphics with alpha' });
-  assert.deepEqual(marks(3), { Name: 'Approved for:\nEditorial short stories\nEditorial' });
+  assert.deepEqual(plain(gas.validateVideoInbox_()), { approved: 3, failed: 0, noIntention: 0, unprobed: 0 });
+  assert.deepEqual(marks(1), { Name: 'Approved for: Graphics' });
+  assert.deepEqual(marks(2), { Name: 'Approved for: Graphics with alpha' });
+  assert.deepEqual(marks(3), { Name: 'Approved for: Editorial' }, 'named as the profile is');
   assert.equal(inbox.fontColors.size, 0);
 });
 
-test('a rule every profile shares: "<name> should be <value>"', () => {
-  const { gas, marks, inbox } = validationProject([probedVideo('x', { fps: 25 })]);
-  gas.validateVideoInbox_();
-  assert.deepEqual(marks(1), failed({ 'Frame rate': 'Frame rate should be 50' }));
-  assert.equal(inbox.fontColors.get('1,0'), '#666666', 'dark grey text');
-});
-
-test('a codec no profile allows: "<codec> is not an allowed codec."', () => {
-  const { gas, marks } = validationProject([probedVideo('x', { codec: 'VC3/DNxHD DNXHR HQX' })]);
-  gas.validateVideoInbox_();
-  assert.deepEqual(marks(1), failed({ Codec: 'VC3/DNxHD DNXHR HQX is not an allowed codec.' }));
-});
-
-test('what the profiles with the codec require: the widest limit, "… when using <codec>"', () => {
+test('a video is checked against its intention\'s profile only', () => {
+  // 60 s ProRes 422 at 80 Mbit: too long for Graphics, fine for Promos / Commercials.
   const { gas, marks } = validationProject([
-    probedVideo('long', { codec: 'H.264 Main', bits: 8, mbit: 38, seconds: 3 * 3600 }),
-    probedVideo('fat', { mbit: 150 }),
-    probedVideo('thin', { mbit: 40, bits: 12 }),
+    probedVideo('g', { seconds: 60 }),
+    probedVideo('p', { seconds: 60, intention: 'Promos / Commercials' }),
   ]);
   gas.validateVideoInbox_();
-  assert.deepEqual(marks(1), failed({ Duration: 'Max duration is 2:00:00 when using H.264 Main' }));
-  assert.deepEqual(marks(2), failed({ Mbit: 'Max Mbit is 125 when using ProRes 422' }));
-  assert.deepEqual(marks(3), failed({ Mbit: 'Min MBit is 50 when using ProRes 422', 'Bit depth': 'Bit depth is 8 / 10 when using ProRes 422' }));
+  assert.deepEqual(marks(1), failed({ Duration: 'Max duration is 0:00:30' }));
+  assert.deepEqual(marks(2), { Name: 'Approved for: Promos / Commercials' });
 });
 
-test('allowed property by property but by no single profile: the nearest profile\'s requirements, named', () => {
-  // 60 s is too long for Graphics (but fine for Promos); 110 Mbit too much for Promos (but fine for Graphics).
-  const { gas, marks } = validationProject([probedVideo('x', { seconds: 60, mbit: 110 })]);
-  gas.validateVideoInbox_();
-  assert.deepEqual(marks(1), failed({ Duration: 'Max duration is 0:00:30 when using ProRes 422 (Graphics)' }));
-});
-
-test('global and codec problems are reported together, several notes on one cell joined', () => {
-  const { gas, marks } = validationProject([probedVideo('x', { fps: 25, scan: 'Interlaced TFF', mbit: 10 })]);
+test('what the profile requires: "<name> should be <value>", "Max/Min <name> is <limit>", several notes on one row', () => {
+  const { gas, marks, inbox } = validationProject([
+    probedVideo('x', { fps: 25, scan: 'Interlaced TFF', mbit: 10 }),
+    probedVideo('c', { codec: 'VC3/DNxHD DNXHR HQX' }),
+    probedVideo('e', { intention: 'Editorial', codec: 'H.264 Main', bits: 10, mbit: 45, seconds: 3 * 3600 }),
+  ]);
   gas.validateVideoInbox_();
   assert.deepEqual(marks(1), failed({
     'Frame rate': 'Frame rate should be 50',
     Scan: 'Scan should be Progressive',
-    Mbit: 'Min MBit is 50 when using ProRes 422',
+    Mbit: 'Min MBit is 75',
   }));
+  assert.deepEqual(marks(2), failed({ Codec: 'Codec should be ProRes 422' }));
+  assert.deepEqual(marks(3), failed({ Duration: 'Max duration is 2:00:00', Mbit: 'Max Mbit is 40', 'Bit depth': 'Bit depth should be 8' }));
+  assert.equal(inbox.fontColors.get('1,0'), '#666666', 'dark grey text');
+});
+
+test('no valid intention: the Intention cell is red, "Missing valid intention", and the video can only be deleted', () => {
+  const { gas, marks, inbox } = validationProject([
+    probedVideo('none', { intention: '' }),
+    probedVideo('other', { intention: 'Highlights', fps: 25 }), // not a profile; the frame rate is not looked at
+    probedVideo('queued', { intention: '', status: 'Queued 2026-11-21 18:00' }),
+    probedVideo('broken', { intention: '', status: 'Error: ffprobe failed: Invalid data' }),
+  ]);
+  assert.deepEqual(plain(gas.validateVideoInbox_()), { approved: 0, failed: 0, noIntention: 3, unprobed: 1 });
+  const missing = { Intention: RED + ' | Missing valid intention' };
+  assert.deepEqual([marks(1), marks(2), marks(3), marks(4)], [missing, missing, missing, {}], 'probed or not; one that could not be probed is just deleted');
+  const action = (row) => plain(inbox.validations.get(`${row},4`).values);
+  assert.deepEqual([action(1), action(2), action(3), action(4)], [['Delete'], ['Delete'], ['Delete'], ['Delete']]);
+});
+
+test('the Intention dropdown lists the profiles; other text is kept, with a warning', () => {
+  const { gas, inbox } = validationProject([probedVideo('x'), probedVideo('y', { intention: 'Highlights' })]);
+  gas.validateVideoInbox_();
+  const rule = inbox.validations.get('2,3');
+  assert.deepEqual(plain(rule.values), ['Graphics with alpha', 'Graphics', 'Promos / Commercials', 'Editorial short stories', 'Editorial']);
+  assert.equal(rule.allowInvalid, true);
+  assert.equal(inbox.data[2][3], 'Highlights');
+});
+
+test('the delivery\'s metadata in the name\'s note stays, after the approval when there is one', () => {
+  const meta = 'Supplier: Sportway\nTitle: T';
+  const { gas, inbox } = validationProject([probedVideo('ok'), probedVideo('bad', { fps: 25 })]);
+  inbox.notes.set('1,1', meta);
+  inbox.notes.set('2,1', 'Approved for: Graphics\n\n' + meta); // approved before; fails now
+  gas.validateVideoInbox_();
+  assert.equal(inbox.notes.get('1,1'), 'Approved for: Graphics\n\n' + meta);
+  assert.equal(inbox.notes.get('2,1'), meta);
+  gas.validateVideoInbox_();
+  assert.equal(inbox.notes.get('1,1'), 'Approved for: Graphics\n\n' + meta, 'validating again changes nothing');
+  inbox.notes.set('1,1', 'Approved for:\nGraphics\nPromos / Commercials'); // the note before intentions
+  gas.validateVideoInbox_();
+  assert.equal(inbox.notes.get('1,1'), 'Approved for: Graphics');
+  assert.deepEqual([gas.approvedFor_('Approved for: Graphics\n\nSupplier: S'), gas.approvedFor_(meta), gas.approvedFor_('')], ['Graphics', '', '']);
 });
 
 test('videos not probed are left unmarked, and old marks are cleared when a video passes', () => {
@@ -1069,44 +1098,45 @@ test('videos not probed are left unmarked, and old marks are cleared when a vide
   gas.validateVideoInbox_();
   assert.deepEqual(marks(1), {});
   assert.equal(marks(2).Name, GREY);
-  inbox.data[2][6] = 50; // fixed
-  assert.deepEqual(plain(gas.validateVideoInbox_()), { approved: 1, failed: 0, unprobed: 1 });
-  assert.deepEqual(marks(2), { Name: 'Approved for:\nGraphics\nPromos / Commercials' });
+  inbox.data[2][7] = 50; // fixed
+  assert.deepEqual(plain(gas.validateVideoInbox_()), { approved: 1, failed: 0, noIntention: 0, unprobed: 1 });
+  assert.deepEqual(marks(2), { Name: 'Approved for: Graphics' });
 });
 
 test('editing a profile re-validates (handleEdit); other edits do not', () => {
   const { gas, profileSheet, marks } = validationProject([probedVideo('x', { fps: 25 })]);
   gas.handleEdit({ range: gas.SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Video Inbox').getRange(2, 2), value: 'x' });
-  assert.deepEqual(marks(1), {}, 'not validated by an edit in Video Inbox');
+  assert.deepEqual(marks(1), {}, 'not validated by an edit in Video Inbox\'s other columns');
   profileSheet.data[2][2] = '25/50'; // Graphics now takes 25 fps
   gas.handleEdit({ range: profileSheet.getRange(3, 3) });
-  assert.deepEqual(marks(1), { Name: 'Approved for:\nGraphics' });
+  assert.deepEqual(marks(1), { Name: 'Approved for: Graphics' });
 });
 
 test('profile rules: lists with "/", Swedish decimals, case, empty cells allow anything; durations typed as durations', () => {
   const profiles = [['Any 29.97', '', '29,97 / 59,94', '', '', 'prores 422', '', '', '', '', '', '']];
-  const { gas, marks, profileSheet } = validationProject([probedVideo('x', { fps: 29.97, mbit: 999, seconds: 9999 })], profiles);
+  const { gas, marks, profileSheet } = validationProject([probedVideo('x', { intention: 'Any 29.97', fps: 29.97, mbit: 999, seconds: 9999 })], profiles);
   gas.validateVideoInbox_();
-  assert.deepEqual(marks(1), { Name: 'Approved for:\nAny 29.97' });
+  assert.deepEqual(marks(1), { Name: 'Approved for: Any 29.97' });
   // A max duration typed into the sheet is a duration value, shown as h:mm:ss.
   profileSheet.data[1][1] = 9000 / 86400;
   profileSheet.formats.set('1,1', '[h]:mm:ss');
   gas.validateVideoInbox_();
-  assert.deepEqual(marks(1), failed({ Duration: 'Max duration should be 2:30:00' }), 'a single profile: every rule is global');
+  assert.deepEqual(marks(1), failed({ Duration: 'Max duration is 2:30:00' }));
 });
 
 test('validation runs after Video Inbox is rebuilt, and on watcher runs without new files', () => {
   const { gas, tab } = inboxProject({
     sheets: [new FakeSheet('Video Profiles', [PROFILE_HEADERS, ...PROFILES])],
-    video: [{ id: 'v1', name: 'a.mov', mimeType: 'video/quicktime', created: LONG_AGO }],
+    video: [{ id: 'v1', name: 'a.mov', mimeType: 'video/quicktime', created: LONG_AGO, properties: { 'sesport.intention': 'Graphics' } }],
   });
   gas.refreshInboxLists();
   const inbox = gas.SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Video Inbox');
+  assert.equal(inbox.data[1][3], 'Graphics', 'the intention stored on the file');
   // The job writes a result that fails (25 fps), as the Sheets API does: no edit event.
-  inbox.getRange(2, 6, 1, 11).setValues([[20 / 86400, 25, 1920, 1080, 'ProRes 422', 80, 'Progressive', 10, 'No', 'stereo (2 ch)', 'Probed 2026-11-21 18:00']]);
-  assert.equal(inbox.notes.size, 0);
+  inbox.getRange(2, 7, 1, 11).setValues([[20 / 86400, 25, 1920, 1080, 'ProRes 422', 80, 'Progressive', 10, 'No', 'stereo (2 ch)', 'Probed 2026-11-21 18:00']]);
+  assert.equal(inbox.notes.get('1,7') || '', '');
   gas.checkForNewAssets(); // nothing new: validates
-  assert.equal(inbox.notes.get('1,6'), 'Frame rate should be 50');
+  assert.equal(inbox.notes.get('1,7'), 'Frame rate should be 50');
   assert.ok(tab('Video Inbox'));
 });
 
@@ -1124,17 +1154,16 @@ test('runPostDeployTests: Video Profiles lists the profiles and what they check,
 test('a * in a rule stands for any text: "ProRes 422*" allows the whole ProRes 422 family', () => {
   const profiles = PROFILES.map((p) => p.slice());
   profiles[2][5] = 'ProRes 422*'; // Promos / Commercials
+  const promo = { intention: 'Promos / Commercials' };
   const { gas, marks } = validationProject([
-    probedVideo('lt', { codec: 'ProRes 422 LT', mbit: 81.2, seconds: 90 }),
-    probedVideo('hq', { codec: 'prores 422 hq', mbit: 90, seconds: 60 }),
-    probedVideo('x4', { codec: 'ProRes 4444 XQ', mbit: 90, seconds: 60 }), // not a 422
-    probedVideo('lt2', { codec: 'ProRes 422 LT', mbit: 120, seconds: 90 }),
+    probedVideo('lt', Object.assign({ codec: 'ProRes 422 LT', mbit: 81.2, seconds: 90 }, promo)),
+    probedVideo('hq', Object.assign({ codec: 'prores 422 hq', mbit: 90, seconds: 60 }, promo)),
+    probedVideo('x4', Object.assign({ codec: 'ProRes 4444 XQ', mbit: 90, seconds: 60 }, promo)), // not a 422
   ], profiles);
   gas.validateVideoInbox_();
-  assert.deepEqual(marks(1), { Name: 'Approved for:\nPromos / Commercials' });
-  assert.deepEqual(marks(2), { Name: 'Approved for:\nPromos / Commercials' }, 'case does not matter');
-  assert.deepEqual(marks(3), failed({ Codec: 'ProRes 4444 XQ is not an allowed codec.' }));
-  assert.deepEqual(marks(4), failed({ Mbit: 'Max Mbit is 100 when using ProRes 422 LT' }), 'compared with the profiles whose pattern allows it');
+  assert.deepEqual(marks(1), { Name: 'Approved for: Promos / Commercials' });
+  assert.deepEqual(marks(2), { Name: 'Approved for: Promos / Commercials' }, 'case does not matter');
+  assert.deepEqual(marks(3), failed({ Codec: 'Codec should be ProRes 422*' }));
   // Only * is special: other characters are taken as they are.
   assert.equal(gas.wildcardRegExp_('h.264 (main)*').test('h.264 (main) 4:2:0'), true);
   assert.equal(gas.wildcardRegExp_('h.264*').test('hx264 main'), false);
@@ -1143,11 +1172,11 @@ test('a * in a rule stands for any text: "ProRes 422*" allows the whole ProRes 4
 test('a * works in any value column: text (Audio, Scan) and numbers (Width)', () => {
   const profiles = [['Loose', '', 50, '19*', '', 'ProRes*', '', '', 'Interlaced*', '', '', '* (2 ch) / none']];
   const { gas, marks } = validationProject([
-    probedVideo('ok', { scan: 'Interlaced TFF', audio: 'stereo (2 ch)' }),
-    probedVideo('no', { w: 1280, scan: 'Progressive', audio: '5.1 (6 ch)' }),
+    probedVideo('ok', { intention: 'Loose', scan: 'Interlaced TFF', audio: 'stereo (2 ch)' }),
+    probedVideo('no', { intention: 'Loose', w: 1280, scan: 'Progressive', audio: '5.1 (6 ch)' }),
   ], profiles);
   gas.validateVideoInbox_();
-  assert.deepEqual(marks(1), { Name: 'Approved for:\nLoose' });
+  assert.deepEqual(marks(1), { Name: 'Approved for: Loose' });
   assert.deepEqual(marks(2), failed({ Width: 'Width should be 19*', Scan: 'Scan should be Interlaced*', Audio: 'Audio should be * (2 ch) / none' }));
 });
 
@@ -1155,7 +1184,11 @@ test('a * works in any value column: text (Audio, Scan) and numbers (Width)', ()
 
 // An inbox with the given videos and images, the profiles, and the videos' probe results written
 // as the job writes them; validated. results: { videoId: probedVideo overrides, or a status text }.
+// Every video's intention is Graphics, unless its results say otherwise.
 function actionProject({ video = [], images = [], results = {} } = {}) {
+  // Stored on the files, as choosing one in Video Inbox does: rebuilds keep them.
+  const intention = (id) => (results[id] && results[id].intention !== undefined ? results[id].intention : 'Graphics');
+  video = video.map((v) => Object.assign({}, v, { properties: Object.assign({ 'sesport.intention': intention(v.id) }, v.properties) }));
   const project = inboxProject({ video, images, sheets: [new FakeSheet('Video Profiles', [PROFILE_HEADERS, ...PROFILES])] });
   const { gas } = project;
   gas.refreshInboxLists();
@@ -1164,26 +1197,27 @@ function actionProject({ video = [], images = [], results = {} } = {}) {
   plain(inbox.data).forEach((row, i) => {
     const r = results[row[0]];
     if (i === 0 || r === undefined) return;
-    if (typeof r === 'string') { inbox.getRange(i + 1, 16).setValue(r); return; }
-    inbox.getRange(i + 1, 6, 1, 11).setValues([probedVideo(row[0], r).slice(5)]);
+    if (typeof r === 'string') { inbox.getRange(i + 1, 17).setValue(r); return; }
+    inbox.getRange(i + 1, 7, 1, 11).setValues([probedVideo(row[0], r).slice(6)]);
   });
   gas.validateVideoInbox_();
   const rowOf = (sheet, id) => plain(sheet.data).findIndex((r) => r[0] === id) + 1;
+  const actionCol = (sheet) => sheet.data[0].indexOf('Action') + 1;
   const choose = (sheetName, id, value) => {
     const sheet = ss.getSheetByName(sheetName);
-    const range = sheet.getRange(rowOf(sheet, id), 4);
+    const range = sheet.getRange(rowOf(sheet, id), actionCol(sheet));
     range.setValue(value);
     gas.handleEdit({ range, value });
   };
   const dropdown = (sheetName, id) => {
     const sheet = ss.getSheetByName(sheetName);
-    const rule = sheet.validations.get(`${rowOf(sheet, id) - 1},3`);
+    const rule = sheet.validations.get(`${rowOf(sheet, id) - 1},${actionCol(sheet) - 1}`);
     return rule ? plain(rule.values) : null;
   };
   const folder = (id) => gas.DriveApp.getFolderById(id);
   const sub = (id, name) => folder(id).getFoldersByName(name).next();
   const names = (f) => f.files.map((x) => x.getName());
-  return Object.assign(project, { ss, inbox, choose, dropdown, folder, sub, names, rowOf });
+  return Object.assign(project, { ss, inbox, choose, dropdown, folder, sub, names, rowOf, actionCol });
 }
 
 const VIDEOS = [
@@ -1197,7 +1231,7 @@ const RESULTS = { v1: {}, v2: { fps: 25 }, v4: 'Error: ffprobe failed: Invalid d
 
 test('the Action dropdowns: Video subfolders for approved videos, Delete for the rest, nothing while probing; Images subfolders for images', () => {
   const p = actionProject({ video: VIDEOS, images: [{ id: 'i1', name: 'a.png', mimeType: 'image/png', created: LONG_AGO }], results: RESULTS });
-  assert.deepEqual(p.dropdown('Video Inbox', 'v1'), ['Bumpers', 'Commercials', 'Editorial'], 'approved: the subfolders, sorted');
+  assert.deepEqual(p.dropdown('Video Inbox', 'v1'), ['Bumpers', 'Commercials', 'Editorial', 'Delete'], 'approved: the subfolders, sorted, and Delete');
   assert.deepEqual(p.dropdown('Video Inbox', 'v2'), ['Delete'], 'failed validation');
   assert.equal(p.dropdown('Video Inbox', 'v3'), null, 'still being probed (Queued)');
   assert.deepEqual(p.dropdown('Video Inbox', 'v4'), ['Delete'], 'could not be probed');
@@ -1209,7 +1243,7 @@ test('a new subfolder shows up in the dropdowns without any change', () => {
   const p = actionProject({ video: VIDEOS, results: RESULTS });
   p.folder('PRODVIDEO').folders.push(fakeFolder({ name: 'Trailers' }));
   p.gas.validateVideoInbox_();
-  assert.deepEqual(p.dropdown('Video Inbox', 'v1'), ['Bumpers', 'Commercials', 'Editorial', 'Trailers']);
+  assert.deepEqual(p.dropdown('Video Inbox', 'v1'), ['Bumpers', 'Commercials', 'Editorial', 'Trailers', 'Delete']);
 });
 
 test('choosing a subfolder moves the approved video there; the row goes, and Video Assets lists it', () => {
@@ -1289,7 +1323,7 @@ test('a video that is not approved is not moved, even if a folder is pasted in; 
   const p = actionProject({ video: VIDEOS, results: RESULTS });
   p.choose('Video Inbox', 'v2', 'Commercials'); // pasted past the dropdown
   assert.equal(p.gas.DriveApp.getFileById('v2').getParent().getName(), 'Video');
-  assert.equal(p.inbox.data[p.rowOf(p.inbox, 'v2') - 1][3], '', 'the choice is cleared');
+  assert.equal(p.inbox.data[p.rowOf(p.inbox, 'v2') - 1][4], '', 'the choice is cleared');
   assert.ok(p.gas.fakes.logs.some((l) => l.includes('"bad.mov" är inte godkänd för någon profil')));
 });
 
@@ -1298,10 +1332,32 @@ test('handleEdit ignores other columns, several cells at once, and an emptied ce
   const before = p.names(p.folder('INBOX').getFoldersByName('Video').next());
   const ok = p.rowOf(p.inbox, 'v1'); // the approved video: any of these would otherwise move it
   p.gas.handleEdit({ range: p.inbox.getRange(ok, 2), value: 'Commercials' });
-  p.gas.handleEdit({ range: p.inbox.getRange(ok, 4, 2, 1), value: 'Commercials' });
-  p.gas.handleEdit({ range: p.inbox.getRange(ok, 4), value: '' });
+  p.gas.handleEdit({ range: p.inbox.getRange(ok, 5, 2, 1), value: 'Commercials' });
+  p.gas.handleEdit({ range: p.inbox.getRange(ok, 5), value: '' });
   assert.deepEqual(p.names(p.folder('INBOX').getFoldersByName('Video').next()), before);
   assert.deepEqual(p.names(p.sub('PRODVIDEO', 'Commercials')), []);
+});
+
+test('choosing an intention stores it on the file and validates at once; a rebuild keeps it, an emptied cell removes it', () => {
+  const p = actionProject({ video: VIDEOS, results: Object.assign({}, RESULTS, { v1: { intention: '' } }) });
+  const file = p.gas.DriveApp.getFileById('v1');
+  assert.deepEqual(p.dropdown('Video Inbox', 'v1'), ['Delete'], 'no intention yet');
+  const pick = (value, rows = 1, id = 'v1') => {
+    const range = p.inbox.getRange(p.rowOf(p.inbox, id), 4, rows, 1);
+    range.setValues(Array.from({ length: rows }, () => [value]));
+    p.gas.handleEdit({ range, value });
+  };
+  pick('Graphics');
+  assert.equal(file.properties['sesport.intention'], 'Graphics');
+  assert.deepEqual(p.dropdown('Video Inbox', 'v1'), ['Bumpers', 'Commercials', 'Editorial', 'Delete'], 'approved at once');
+  assert.equal(p.inbox.notes.get(`${p.rowOf(p.inbox, 'v1') - 1},1`), 'Approved for: Graphics');
+  p.gas.refreshInboxLists();
+  assert.equal(p.inbox.data[p.rowOf(p.inbox, 'v1') - 1][3], 'Graphics', 'kept by a rebuild');
+  pick('Promos / Commercials', 2, 'v2'); // pasted over two rows (bad.mov, broken.mov): both stored
+  assert.deepEqual(['v2', 'v4'].map((id) => p.gas.DriveApp.getFileById(id).properties['sesport.intention']), ['Promos / Commercials', 'Promos / Commercials']);
+  pick('');
+  assert.equal(file.properties['sesport.intention'], undefined);
+  assert.deepEqual(p.dropdown('Video Inbox', 'v1'), ['Delete']);
 });
 
 test('installEditTrigger installs handleEdit for the spreadsheet, once', () => {
@@ -1325,11 +1381,12 @@ test('when the last row goes, nothing of it stays: no note, colour or dropdown',
     { id: 'v2', name: 'z.mov', mimeType: 'video/quicktime', created: LONG_AGO }], results: { v1: {}, v2: { fps: 25 } } });
   const last = p.rowOf(p.inbox, 'v2') - 1; // z.mov, failed: grey, red, noted, Delete
   assert.equal(last, 2);
-  assert.ok(p.inbox.notes.has(`${last},6`) && p.inbox.cellBackgrounds.has(`${last},0`) && p.inbox.validations.has(`${last},3`));
+  assert.ok(p.inbox.notes.has(`${last},7`) && p.inbox.cellBackgrounds.has(`${last},0`) && p.inbox.validations.has(`${last},3`)
+    && p.inbox.validations.has(`${last},4`));
   p.choose('Video Inbox', 'v2', 'Delete');
   const left = (map) => [...map.keys()].filter((k) => k.startsWith(`${last},`));
   assert.deepEqual([left(p.inbox.notes), left(p.inbox.cellBackgrounds), left(p.inbox.fontColors), left(p.inbox.validations)], [[], [], [], []]);
-  assert.equal(p.inbox.notes.get('1,1'), 'Approved for:\nGraphics\nPromos / Commercials', 'the row left keeps its marks');
+  assert.equal(p.inbox.notes.get('1,1'), 'Approved for: Graphics', 'the row left keeps its marks');
 });
 
 test('a choice says straight away what is happening, for 5 seconds', () => {
@@ -1352,7 +1409,7 @@ test('the Asset Manager and the probe job store results under the same Drive pro
   assert.equal(gas.get('PROBED_PROPERTY'), job.PROBED_KEY);
 });
 
-test('moving a video stores its probe results and approved profiles on the file; Video Assets shows the stored duration', () => {
+test('moving a video stores its probe results, intention and approval on the file; Video Assets shows the stored duration', () => {
   const p = actionProject({ video: VIDEOS, results: RESULTS });
   const file = p.gas.DriveApp.getFileById('v1');
   p.choose('Video Inbox', 'v1', 'Commercials');
@@ -1360,7 +1417,7 @@ test('moving a video stores its probe results and approved profiles on the file;
     'sesport.duration': '20', 'sesport.frameRate': '50', 'sesport.width': '1920', 'sesport.height': '1080',
     'sesport.codec': 'ProRes 422', 'sesport.mbit': '80', 'sesport.scan': 'Progressive', 'sesport.bitDepth': '10',
     'sesport.alpha': 'No', 'sesport.audio': 'stereo (2 ch)', 'sesport.probed': '2026-11-21 18:00',
-    'sesport.approvedFor': 'Graphics, Promos / Commercials',
+    'sesport.intention': 'Graphics', 'sesport.approvedFor': 'Graphics',
   });
   const assets = p.ss.getSheetByName('Video Assets');
   assert.equal(assets.data[1][5], 20 / 86400, 'the probed 20 s, not Drive\'s 2 s');
@@ -1455,10 +1512,10 @@ test('a watcher run with nothing changed does not validate (or touch the sheet)'
 
 test('a watcher run validates when a probe result, a profile or a subfolder changed', () => {
   const p = minuteProject();
-  p.inbox.getRange(2, 7).setValue(25); // the job writes a new result: 25 fps
+  p.inbox.getRange(2, 8).setValue(25); // the job writes a new result: 25 fps
   p.gas.checkForNewAssets();
   assert.equal(p.validations(), 1);
-  assert.equal(p.inbox.notes.get('1,6'), 'Frame rate should be 50', 'and the result is validated');
+  assert.equal(p.inbox.notes.get('1,7'), 'Frame rate should be 50', 'and the result is validated');
   p.gas.checkForNewAssets();
   assert.equal(p.validations(), 1, 'then nothing new again');
 

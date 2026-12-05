@@ -56,6 +56,7 @@ function deliveryApi({ api, key, fetch: fetchFn = fetch }) {
   }
   return {
     sports: async () => (await call('GET', '/v1/sports', null, 'Listing sports')).body.sports,
+    intentions: async () => (await call('GET', '/v1/intentions', null, 'Listing intentions')).body.intentions,
     /** Resolves { created (true for 201, false for 200), delivery }. */
     announce: async (delivery) => {
       const r = await call('POST', '/v1/deliveries', delivery, 'Announcing the clip');
@@ -152,7 +153,7 @@ function checkMetadata(m) {
   for (const f of ['title', 'sport']) if (!m[f] || !String(m[f]).trim()) errors.push(`${f} is required`);
   if (!m.rights || typeof m.rights !== 'object') errors.push('rights is required ({} means all rights)');
   // The guide: up to 100 characters, counted in bytes with the field's key.
-  for (const f of ['title', 'sport', 'league', 'editor']) {
+  for (const f of ['title', 'sport', 'league', 'intention', 'editor']) {
     if (m[f] && Buffer.byteLength(String(m[f])) > 100) errors.push(`${f} is longer than 100 bytes (å, ä, ö count twice)`);
   }
   if (m.description && m.description.length > 2000) errors.push('description is longer than 2,000 characters');

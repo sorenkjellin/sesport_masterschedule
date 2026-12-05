@@ -1,8 +1,9 @@
 # Plan: an API for suppliers to deliver videos to Video Inbox
 
 Status: phase 1 (the documentation for Sportway) written; phase 2 built: the receiver is live
-(services/ingest-api, docs/ingest-api.md), and Video Inbox shows the delivered metadata (R–X); phase 3
-(the verdict and callbacks) built, not yet deployed. Before Sportway uses it: ingest.sesport.tv.
+(services/ingest-api, docs/ingest-api.md); phase 3 (the verdict and callbacks) live since
+2026-12-05. Intentions (below) built 2026-12-05, not yet deployed. Before Sportway uses it:
+ingest.sesport.tv.
 
 External suppliers deliver clips over HTTPS, with metadata, and ask how each clip is doing. A
 delivered clip ends up in **Inbox/Video** like any other upload: listed in Video Inbox, mailed
@@ -26,6 +27,14 @@ about 11 GB per clip (25 Mbit × 3600 s).
 - **A clip that fails the technical check stays in the inbox.** Sometimes there is no other copy,
   and the content is worth converting at some cost in quality (for example 23.976 → 50 fps). A
   person decides. The supplier sees *not accepted* and the reasons, and can deliver a better file.
+- **The supplier says what a clip is for; we check it against that.** `metadata.intention` is one
+  of the Video Profiles (column A), listed by `GET /v1/intentions`, and the clip is validated
+  against that profile only, instead of against every profile to find which it happens to meet. It
+  may be left out or be another value: the clip is then received, marked *Missing valid
+  intention*, and can only be deleted until someone at seSPORT chooses an intention in Video Inbox
+  (column D). Clips uploaded by hand get theirs the same way. The verdict names the intention, and
+  `reasons` say what that profile requires. The rest of the delivered metadata moved from columns
+  R–X into the note on the clip's name, to keep Video Inbox readable. (Decided 2026-12-05.)
 - **Required metadata:** title, rights and sport. Editor, league and description are optional.
   (Decided 2026-12-04.)
 - **Sport and league are suggested from the master schedule, but free text is allowed.** The lists
@@ -150,7 +159,7 @@ Also `GET /v1/deliveries?externalId=…`.
   "notes": [],
   "technical": {
     "accepted": false,
-    "profiles": [],
+    "intention": "Editorial stories",
     "reasons": ["Frame rate should be 50 (is 23.976)"],
     "probe": { "duration": "0:52:10", "codec": "H.264 High", "width": 1920, "height": 1080,
                "frameRate": 23.976, "scan": "progressive", "mbit": 21.4, "audio": "stereo (2 ch)" }
@@ -169,9 +178,10 @@ Also `GET /v1/deliveries?externalId=…`.
 | `checked` | probed and validated: `technical` is filled in |
 | `failed` | with `error`: md5 mismatch, not a video, could not be probed, upload address expired |
 
-`technical.accepted` is true when the clip meets at least one profile. `profiles` names them, and
-`reasons` are the same texts Video Inbox shows on a clip that meets none. When a profile is changed,
-the clip is checked again, so the answer can change while it is in the inbox.
+`technical.accepted` is true when the clip meets the profile of its intention, which `intention`
+names, and `reasons` are the same texts Video Inbox shows on a clip that does not. When a profile or
+the intention is changed, the clip is checked again, so the answer can change while it is in the
+inbox.
 
 `review.state` is one of:
 

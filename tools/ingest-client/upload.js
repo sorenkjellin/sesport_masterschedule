@@ -78,6 +78,8 @@ async function askMetadata(rl, api, last) {
   };
   let sports = [];
   try { sports = await api.sports(); } catch (e) { console.log(`(Could not list sports: ${e.message})`); }
+  let intentions = [];
+  try { intentions = await api.intentions(); } catch (e) { console.log(`(Could not list intentions: ${e.message})`); }
   const m = {};
   while (!m.title) m.title = await ask('Title (required)', '');
   if (sports.length) console.log('Sports: ' + sports.map((s, i) => `${i + 1}. ${s.name}`).join('  ') + '   (a number, or any text)');
@@ -89,6 +91,9 @@ async function askMetadata(rl, api, last) {
   if (sport && sport.leagues.length) console.log('Leagues: ' + sport.leagues.map((l, i) => `${i + 1}. ${l}`).join('  ') + '   (a number, any text, or empty)');
   const league = await ask('League', last.sport === m.sport ? last.league : '');
   if (league) m.league = sport && /^\d+$/.test(league) && sport.leagues[league - 1] ? sport.leagues[league - 1] : league;
+  if (intentions.length) console.log('Intentions: ' + intentions.map((x, i) => `${i + 1}. ${x}`).join('  ') + '   (a number, any text, or empty)');
+  const intention = await ask('Intention (what the clip is for)', last.intention);
+  if (intention) m.intention = /^\d+$/.test(intention) && intentions[intention - 1] ? intentions[intention - 1] : intention;
   const editor = await ask('Editor', last.editor);
   if (editor) m.editor = editor;
   const description = await ask('Description', '');
@@ -113,7 +118,7 @@ function showDelivery(d) {
   console.log(`\n${new Date().toLocaleTimeString()}  ${d.status}${d.error ? ': ' + d.error : ''}`);
   if (d.notes && d.notes.length) console.log('  Notes: ' + d.notes.join('; '));
   if (t) {
-    console.log(t.accepted ? `  Accepted for: ${t.profiles.join(', ')}` : `  Not accepted: ${t.reasons.join('; ')}`);
+    console.log(t.accepted ? `  Accepted for: ${t.intention}` : `  Not accepted${t.intention ? ' for ' + t.intention : ''}: ${t.reasons.join('; ')}`);
     if (t.probe) console.log('  Found: ' + Object.entries(t.probe).map(([k, v]) => `${k} ${v}`).join(', '));
   }
   if (d.review && d.review.state !== 'pending') console.log(`  Review: ${d.review.state}`);
@@ -187,7 +192,8 @@ async function prepare(flags, rest, api, url) {
     if (!flags.metadata && !/^y/i.test(await rl.question('\nUpload? (y/n) '))) { console.log('Not sent.'); return null; }
     try {
       fs.mkdirSync(path.dirname(LAST), { recursive: true });
-      fs.writeFileSync(LAST, JSON.stringify({ sport: metadata.sport, league: metadata.league, editor: metadata.editor, rights: metadata.rights }));
+      fs.writeFileSync(LAST, JSON.stringify({ sport: metadata.sport, league: metadata.league, intention: metadata.intention,
+        editor: metadata.editor, rights: metadata.rights }));
     } catch (e) { /* only a convenience */ }
     return { file, delivery };
   } finally {

@@ -17,13 +17,15 @@ docs/ingest-api-plan.md. The code is `services/ingest-api`.
 4. The service checks the size and the MD5 (`received`, or `failed`), and starts the copy job
    (`ingest-copy`) for that delivery.
 5. The job copies the file into **Inbox/Video** in 64 MiB pieces, with the metadata on it as Drive
-   properties (`sesport.supplier`, `sesport.title` …) and the description as its Drive description.
+   properties (`sesport.supplier`, `sesport.title`, `sesport.intention` …) and the description as
+   its Drive description.
    Then it deletes the upload from the bucket (`in_inbox`). From there the inbox works as for any
    upload: the watcher lists it, mails about it, probes and validates it.
-6. **In the Asset Manager,** Video Inbox shows the metadata in columns R–X (**Supplier**, **Title**,
-   **Sport**, **League**, **Rights**, **Editor**, **Description**), read from the file on every
-   rebuild; rights on one line, e.g. `SE, NO · linear, streaming · 2026-12-05 – 2027-05-31`, or
-   `All`. The new-asset mail names the supplier, the supplier's id, the title, sport and league
+6. **In the Asset Manager,** Video Inbox shows the supplier's intention in **Intention** (column D),
+   which the clip is validated against (docs/video-validation.md), and the rest of the metadata in
+   the note on its name, a line each (**Supplier**, **Title**, **Sport**, **League**, **Rights**,
+   **Editor**, **Description**), read from the file on every rebuild; rights on one line, e.g.
+   `SE, NO · linear, streaming · 2026-12-05 – 2027-05-31`, or `All`. The new-asset mail names the supplier, the supplier's id, the title, sport and league
    under the file (apps/video-assets/src/inbox.js).
 
 Each change to a delivery is written only if nobody changed it in between (Cloud Storage's
@@ -35,12 +37,15 @@ token Google signs for `ingest-push`). For each open delivery (`open/<id>` in th
 inbox, or with a callback waiting), the service reads the Asset Manager's **Video Inbox** and
 takes the verdict people see there (src/verdict.js):
 
-- "Approved for:" in the note on the name: `checked`, accepted, with those profiles;
-- notes on failing cells ("Frame rate should be 50"): `checked`, not accepted, with those reasons;
+- "Approved for: <intention>" on the first line of the note on the name: `checked`, accepted, for
+  that intention;
+- notes on failing cells ("Frame rate should be 50", or "Missing valid intention" on Intention):
+  `checked`, not accepted, with those reasons;
 - Probe status "Error: …" or "Not a video": `failed`;
 - not probed or not validated yet, or not listed yet: it waits.
 
-The verdict follows the profiles while the clip is in the inbox. When its row is gone (moved or
+The verdict follows the profiles, and the intention if someone changes it, while the clip is in
+the inbox. `GET /v1/intentions` lists Video Profiles' column A, read with the same share. When its row is gone (moved or
 deleted), the delivery keeps its last verdict and is closed. **Callbacks:** any change a supplier can
 see is POSTed to its `callbackUrl` (the delivery as GET shows it), signed with the supplier's
 callback secret (`X-Sesport-Signature`), retried after 1, 2, 4 … minutes (at most 2 hours apart)

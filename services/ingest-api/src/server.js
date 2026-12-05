@@ -1,4 +1,4 @@
-// The delivery API (docs/ingest-api/openapi.yaml): GET /v1/sports, POST /v1/deliveries,
+// The delivery API (docs/ingest-api/openapi.yaml): GET /v1/sports, GET /v1/intentions, POST /v1/deliveries,
 // GET /v1/deliveries/{id} and GET /v1/deliveries?externalId=…, plus POST /internal/uploaded, where
 // Pub/Sub tells the service that Cloud Storage has a complete upload, and POST /internal/sweep, where
 // Cloud Scheduler has the open deliveries checked every minute (sweep.js: verdicts and callbacks).
@@ -9,39 +9,47 @@
 //   awaiting_upload → failed, when the upload address expired with no file (POST again for a new one)
 'use strict';
 const path = require('node:path');
-const { checkNewDelivery, matchSport, sportsFromRows } = require('./validate');
+const { checkNewDelivery, matchSport, sportsFromRows, matchIntention, intentionsFromRows } = require('./validate');
 const { publicView, newId } = require('./deliveries');
 const { supplierFor } = require('./suppliers');
 const { CONTENT_TYPES } = require('./copy');
 const { sweep } = require('./sweep');
 
 const BODY_LIMIT = 64 * 1024;
-const SPORTS_TTL_MS = 5 * 60 * 1000;
+const LISTS_TTL_MS = 5 * 60 * 1000;
 // Cloud Storage keeps an upload address for a week; we promise an hour less.
 const UPLOAD_LIFETIME_MS = 7 * 24 * 3600 * 1000 - 3600 * 1000;
 const EXPIRED = 'The upload address expired before the file arrived. POST the same externalId again for a new one.';
 
 /**
  * deps: { api (google.js), store (deliveries.js), suppliers (suppliers.js list), verifyPush (pushAuth.js),
- *   cfg: { bucket, project, region, copyJob, spreadsheetId, sportsRange, inboxSpreadsheetId, inboxSheet },
+ *   cfg: { bucket, project, region, copyJob, spreadsheetId, sportsRange, inboxSpreadsheetId, inboxSheet,
+ *          intentionsRange },
  *   now, log, callbackFetch (replaces fetch for callbacks, in tests) }
  */
 function deliveryService(deps) {
   const { api, store, cfg } = deps;
   const now = deps.now || (() => new Date());
   const log = deps.log || ((...a) => console.log(...a));
-  let sportsCache = { at: 0, value: [] };
-
-  async function sports() {
-    if (Date.now() - sportsCache.at < SPORTS_TTL_MS) return sportsCache.value;
-    try {
-      sportsCache = { at: Date.now(), value: sportsFromRows(await api.sheets.values(cfg.spreadsheetId, cfg.sportsRange)) };
-    } catch (e) {
-      log(`Sports not read from the master schedule: ${e.message}`);
-      sportsCache.at = Date.now() - SPORTS_TTL_MS + 30000; // try again in half a minute
-    }
-    return sportsCache.value;
+  /** A list read from a spreadsheet, kept for 5 minutes; after a failed read, the last one (or []). */
+  function cachedList(what, read) {
+    let cache = { at: 0, value: [] };
+    return async () => {
+      if (Date.now() - cache.at < LISTS_TTL_MS) return cache.value;
+      try {
+        cache = { at: Date.now(), value: await read() };
+      } catch (e) {
+        log(`${what} not read: ${e.message}`);
+        cache.at = Date.now() - LISTS_TTL_MS + 30000; // try again in half a minute
+      }
+      return cache.value;
+    };
   }
+  // The master schedule's sports and leagues; the Asset Manager's Video Profiles (column A).
+  const sports = cachedList('Sports (the master schedule)',
+    async () => sportsFromRows(await api.sheets.values(cfg.spreadsheetId, cfg.sportsRange)));
+  const intentions = cachedList('Intentions (Video Profiles)',
+    async () => intentionsFromRows(await api.sheets.values(cfg.inboxSpreadsheetId, cfg.intentionsRange || "'Video Profiles'!A2:A")));
 
   async function newUploadAddress(d) {
     const ext = path.extname(d.internal.filename).toLowerCase();
@@ -130,7 +138,7 @@ function deliveryService(deps) {
     const id = newId();
     const t = now().toISOString();
     const metadata = c.metadata;
-    const notes = matchSport(metadata, await sports());
+    const notes = matchSport(metadata, await sports()).concat(matchIntention(metadata, await intentions()));
     const d = {
       id, externalId: c.externalId, status: 'awaiting_upload', created: t, updated: t, metadata, notes,
       review: { state: 'pending' },
@@ -176,6 +184,7 @@ function deliveryService(deps) {
     const supplier = supplierFor(deps.suppliers, req.headers.authorization);
     if (!supplier) return [401, { errors: ['no key, or a key that is not valid'] }];
     if (req.method === 'GET' && url.pathname === '/v1/sports') return [200, { sports: await sports() }];
+    if (req.method === 'GET' && url.pathname === '/v1/intentions') return [200, { intentions: await intentions() }];
     if (req.method === 'POST' && url.pathname === '/v1/deliveries') {
       let body;
       try { body = JSON.parse(await readBody(req)); } catch (e) {
@@ -207,7 +216,7 @@ function deliveryService(deps) {
     res.end(body === null ? '' : JSON.stringify(body));
   }
 
-  return { handle, uploaded, progress, announce, sports };
+  return { handle, uploaded, progress, announce, sports, intentions };
 }
 
 module.exports = { deliveryService, UPLOAD_LIFETIME_MS };

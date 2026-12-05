@@ -11,7 +11,7 @@
 // The key is "test". --drop-every N cuts the connection in the middle of every Nth upload request,
 // to see the client resume. After an upload, the delivery goes received → in_inbox → checked a few
 // seconds apart. The verdict is made up: ffprobe (when installed) supplies the probe, and the clip is
-// accepted when it is 1920×1080 at 50 fps.
+// accepted when it has one of INTENTIONS and is 1920×1080 at 50 fps.
 'use strict';
 const http = require('node:http');
 const fs = require('node:fs');
@@ -26,6 +26,7 @@ const SPORTS = [
   { name: 'Handboll', leagues: ['Handbollsligan', 'SHE'] },
   { name: 'Trav', leagues: ['Elitloppet', 'V75'] },
 ];
+const INTENTIONS = ['Graphics with alpha', 'Bumpers, Promos, Commercials', 'Editorial stories'];
 const LIMIT = 15 * 1024 ** 3;
 const TYPES = ['.mp4', '.mov'];
 
@@ -136,9 +137,11 @@ function receiver({ key = KEY, port = 8787, dir = path.join(os.tmpdir(), 'mock-i
     await new Promise((r) => setTimeout(r, stepMs));
     const p = (await probe(d._file)) || {};
     const reasons = [];
+    const intention = INTENTIONS.find((x) => x.toLowerCase() === String(d.metadata.intention || '').toLowerCase()) || '';
+    if (!intention) reasons.push('Missing valid intention');
     if (p.frameRate !== 50) reasons.push('Frame rate should be 50');
     if (p.width !== 1920 || p.height !== 1080) reasons.push('Size should be 1920×1080');
-    change(d, { status: 'checked', technical: { accepted: !reasons.length, profiles: reasons.length ? [] : ['Editorial stories'], reasons, probe: p } });
+    change(d, { status: 'checked', technical: { accepted: !reasons.length, intention: intention || d.metadata.intention || '', reasons, probe: p } });
   }
 
   async function handle(req, res) {
@@ -200,6 +203,7 @@ function receiver({ key = KEY, port = 8787, dir = path.join(os.tmpdir(), 'mock-i
 
     if (req.headers.authorization !== 'Bearer ' + key) return send(res, 401, { errors: ['no key, or a key that is not valid'] });
     if (req.method === 'GET' && url.pathname === '/v1/sports') return send(res, 200, { sports: SPORTS });
+    if (req.method === 'GET' && url.pathname === '/v1/intentions') return send(res, 200, { intentions: INTENTIONS });
     if (req.method === 'POST' && url.pathname === '/v1/deliveries') {
       let b;
       try { b = JSON.parse((await readBody(req)).toString() || 'null'); } catch (e) { return send(res, 400, { errors: ['the body is not JSON'] }); }

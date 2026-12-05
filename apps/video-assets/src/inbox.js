@@ -13,13 +13,25 @@ const INBOX_LISTS = [
   { folder: 'Video', sheet: 'Video Inbox', duration: true, probe: true, production: 'VIDEO_FOLDER_ID' }, // mediaProbe.js
   { folder: 'Images', sheet: 'Image Inbox', duration: false, production: 'IMAGES_FOLDER_ID' },
 ];
-// The inbox folders are flat, so no path: the name says it all. Action (D) is the dropdown of
-// actions.js; it holds no value of its own.
+// The inbox folders are flat, so no path: the name says it all. Action is the dropdown of
+// actions.js; it holds no value of its own. Image Inbox: A-E as here.
 const INBOX_HEADERS = ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size'];
-// Video Inbox, after Ready for edit: what a supplier delivered a clip with through the ingest API
-// (docs/ingest-api.md), from the file's Drive properties (sesport.supplier …) and its Drive
-// description. Written on every rebuild; empty for files uploaded by hand.
-const DELIVERY_HEADERS = ['Supplier', 'Title', 'Sport', 'League', 'Rights', 'Editor', 'Description'];
+// Video Inbox has Intention (D) before Action (E): what the clip is for, one of the Video Profiles
+// (column A), which it is validated against (validation.js). A dropdown of them, though any text is
+// kept. It is stored on the file (Drive property sesport.intention): set by the ingest API from the
+// supplier's delivery, or by choosing one here (handleEdit), and read back on every rebuild.
+const VIDEO_INBOX_HEADERS = ['Drive file ID', 'Name', 'Drive modified', 'Intention', 'Action', 'Size'];
+const INTENTION_HEADER = 'Intention';
+const INTENTION_PROPERTY = 'sesport.intention';
+// What a supplier delivered a clip with through the ingest API (docs/ingest-api.md), from the file's
+// Drive properties (sesport.supplier …) and its Drive description, is in the note on its name, a
+// line each, after the validation's "Approved for: …" (validation.js). None for files uploaded by hand.
+const DELIVERY_FIELDS = ['Supplier', 'Title', 'Sport', 'League', 'Rights', 'Editor', 'Description'];
+
+/** The columns before the probe's in an inbox list's tab. */
+function inboxHeaders_(list) {
+  return list.probe ? VIDEO_INBOX_HEADERS : INBOX_HEADERS;
+}
 
 /** Menu: Inkorg → Uppdatera inkorgarna. Lists both Inbox subfolders. */
 function refreshInboxLists() {
@@ -86,10 +98,10 @@ function inboxMailNote_(results) {
  * (whole seconds, shown as h:mm:ss), so durations can be summed.
  */
 function listInboxFolder_(folder, list) {
-  // Video Inbox: the probe's columns (F-P), then Ready for edit (Q, player.js), then the delivery's
-  // metadata (R-X).
+  // Video Inbox: the probe's columns (G-Q), then Ready for edit (R, player.js).
   const kept = list.probe ? PROBE_HEADERS.concat([READY_HEADER]) : [];
-  const headers = INBOX_HEADERS.concat(list.probe ? kept.concat(DELIVERY_HEADERS) : list.duration ? ['Duration'] : []);
+  const first = inboxHeaders_(list);
+  const headers = first.concat(list.probe ? kept : list.duration ? ['Duration'] : []);
   // The probe columns belong to their video, so they move with it (by Drive file ID). They are
   // read by header, before the header row is rewritten, so they survive a change of layout.
   const keptValues = kept.length ? keptColumnsByHeader_(getOrCreateSheet_(list.sheet), kept, ['Duration']) : {};
@@ -102,12 +114,24 @@ function listInboxFolder_(folder, list) {
   // MXF, or one Drive has not processed yet.
   const durations = list.duration ? driveVideoDurationsMs_(found.map(function (f) { return f.id; })) : {};
   const driveDuration = function (f) { return durations[f.id] == null ? '' : durationDays_(Math.floor(durations[f.id] / 1000)); };
+  // Video: each file's intention and delivery metadata, from Drive. A failure to read them leaves
+  // them out; the list itself is fine.
+  let details = {};
+  if (list.probe) {
+    try {
+      details = driveFolderDetails_(folder);
+    } catch (e) {
+      console.log('Intentions and delivery metadata not read: ' + e.message);
+    }
+  }
   const rows = found.map(function (f) {
-    const row = [f.id, f.name, f.modified, '', String(f.size)];
+    const row = list.probe
+      ? [f.id, f.name, f.modified, ((details[f.id] || {}).properties || {})[INTENTION_PROPERTY] || '', '', String(f.size)]
+      : [f.id, f.name, f.modified, '', String(f.size)];
     if (list.duration && !list.probe) row.push(driveDuration(f));
     return row;
   });
-  writeTextRows_(sheet, rows, list.probe ? INBOX_HEADERS.length : headers.length);
+  writeTextRows_(sheet, rows, list.probe ? first.length : headers.length);
   // The rows of files that are gone: nothing of them may stay (notes and colours included).
   clearRows_(sheet, rows.length + 2, oldLastRow);
   // Each file's modified time links to its preview in Drive (the name carries the validation's note).
@@ -135,18 +159,12 @@ function listInboxFolder_(folder, list) {
   });
   const formats = {};
   formats[durationAt] = durationFormat_();
-  writeKeptColumns_(sheet, INBOX_HEADERS.length + 1, kept.length, keptRows, oldLastRow,
+  writeKeptColumns_(sheet, first.length + 1, kept.length, keptRows, oldLastRow,
     { text: [statusAt, readyAt], formats: formats });
-  // A failure to read the metadata leaves its columns empty; the list itself is fine.
-  let details = {};
-  try {
-    details = driveFolderDetails_(folder);
-  } catch (e) {
-    console.log('Delivery metadata not read: ' + e.message);
+  // The name's note: the delivery's metadata (validation puts "Approved for: …" before it).
+  if (found.length) {
+    sheet.getRange(2, 2, found.length, 1).setNotes(found.map(function (f) { return [deliveryNote_(details[f.id])]; }));
   }
-  writeKeptColumns_(sheet, INBOX_HEADERS.length + kept.length + 1, DELIVERY_HEADERS.length,
-    found.map(function (f) { return deliveryCells_(details[f.id]); }), oldLastRow,
-    { text: DELIVERY_HEADERS.map(function (h, i) { return i; }) });
   const statuses = keptRows.map(function (r) { return r[statusAt]; });
   const probe = startProbes_(sheet, found, statuses);
   // Every video whose Ready for edit is empty gets its proxy for the player (player.js), as every
@@ -184,19 +202,17 @@ function driveFolderDetails_(folder, out) {
   return out;
 }
 
-/** A file's delivery columns (DELIVERY_HEADERS) from its details (driveFolderDetails_). */
-function deliveryCells_(details) {
+/**
+ * A delivered file's metadata (DELIVERY_FIELDS) from its details (driveFolderDetails_), a line each
+ * ("Title: …"), empty ones left out; '' for a file that was not delivered through the ingest API.
+ */
+function deliveryNote_(details) {
   const p = (details && details.properties) || {};
-  const delivered = !!p['sesport.delivery'];
-  return [
-    p['sesport.supplier'] || '',
-    p['sesport.title'] || '',
-    p['sesport.sport'] || '',
-    p['sesport.league'] || '',
-    delivered ? rightsText_(p) : '',
-    p['sesport.editor'] || '',
-    (details && details.description) || '',
-  ];
+  if (!p['sesport.delivery']) return '';
+  const values = [p['sesport.supplier'], p['sesport.title'], p['sesport.sport'], p['sesport.league'], rightsText_(p),
+    p['sesport.editor'], details.description];
+  return DELIVERY_FIELDS.map(function (h, i) { return values[i] ? `${h}: ${values[i]}` : ''; })
+    .filter(Boolean).join('\n');
 }
 
 /**

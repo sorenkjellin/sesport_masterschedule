@@ -60,6 +60,7 @@ function checkNewDelivery(body, supplier) {
       title: text(m.title, 'metadata.title', { required: true, maxBytes: 100 }),
       sport: text(m.sport, 'metadata.sport', { required: true, maxBytes: 100 }),
       league: text(m.league, 'metadata.league', { maxBytes: 100 }),
+      intention: text(m.intention, 'metadata.intention', { maxBytes: 100 }),
       editor: text(m.editor, 'metadata.editor', { maxBytes: 100 }),
       description: text(m.description, 'metadata.description', { maxChars: 2000 }),
     };
@@ -128,6 +129,27 @@ function matchSport(metadata, sports) {
   return notes;
 }
 
+/**
+ * Matches metadata.intention to intentions (the Video Profiles' names), ignoring case: a match is
+ * spelled as listed. Returns the notes about one that did not match. Changes metadata.
+ */
+function matchIntention(metadata, intentions) {
+  if (!metadata.intention || !intentions || !intentions.length) return [];
+  const found = intentions.find((i) => i.toLowerCase() === metadata.intention.toLowerCase());
+  if (found) { metadata.intention = found; return []; }
+  return [`Intention "${metadata.intention}" is not one of ours (GET /v1/intentions): the clip cannot be accepted until we set one`];
+}
+
+/** Video Profiles' column A (rows of [name]) as the list of intentions, without empty or repeated ones. */
+function intentionsFromRows(rows) {
+  const out = [];
+  for (const [name] of rows) {
+    const n = String(name || '').trim();
+    if (n && !out.some((x) => x.toLowerCase() === n.toLowerCase())) out.push(n);
+  }
+  return out;
+}
+
 /** The master schedule's Program tab (rows of [sport, league]) as [{ name, leagues }]. */
 function sportsFromRows(rows) {
   const byName = new Map();
@@ -142,4 +164,4 @@ function sportsFromRows(rows) {
   return [...byName.values()];
 }
 
-module.exports = { checkNewDelivery, matchSport, sportsFromRows, PLATFORMS, PROPERTY_BYTES };
+module.exports = { checkNewDelivery, matchSport, sportsFromRows, matchIntention, intentionsFromRows, PLATFORMS, PROPERTY_BYTES };

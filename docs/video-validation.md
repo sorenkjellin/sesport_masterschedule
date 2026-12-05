@@ -1,7 +1,8 @@
-# Validating videos against profiles
+# Validating videos against their intention
 
-Which quality profiles each probed video in **Video Inbox** meets (see docs/media-probe.md for the
-probing). The profiles are in the **Video Profiles** tab of the Asset Manager; the code is
+Each video in **Video Inbox** has an **Intention** (column D): what it is for, one of the quality
+profiles in the **Video Profiles** tab of the Asset Manager. A probed video is validated against
+that profile only (see docs/media-probe.md for the probing). The code is
 `apps/video-assets/src/validation.js`.
 
 ## The Video Profiles tab
@@ -24,27 +25,38 @@ Upper and lower case do not matter, and decimals may be written with a comma (`2
 whose header names no Video Inbox column is ignored; the post-deploy check **Video Profiles** names
 it.
 
+## The intention
+
+- **Intention** (column D) is a dropdown of the profiles' names (Video Profiles, column A). Other
+  text is kept, with Sheets' warning triangle.
+- A clip delivered through the ingest API gets the intention the supplier gave (docs/ingest-api.md).
+  For a clip uploaded by hand, someone chooses one.
+- The intention is stored on the file (Drive property `sesport.intention`), so it survives the tab
+  being rebuilt and follows the clip into production. Choosing or changing one validates the row
+  straight away, through the installed edit trigger (handleEdit). Pasting over several rows works
+  too, and emptying the cell removes the intention.
+- Upper and lower case, and spaces around the name, do not matter.
+
 ## What the videos get
 
-For every video in Video Inbox with *Probed* in **Probe status**:
+| | Marks | Action |
+|---|---|---|
+| No intention, or one that is no profile | **Intention** light red, note *Missing valid intention* | Delete |
+| Probed, meets its profile | the name's note starts *Approved for: &lt;intention&gt;* | the Video subfolders and Delete |
+| Probed, does not meet it | the row greyed out; the failing cells light red, each with a note saying what the profile requires: *Frame rate should be 50*, *Max Mbit is 40*, *Min MBit is 12* | Delete |
+| Not probed yet (*Queued*, *Probing*), with a valid intention | none | none yet |
+| Could not be probed (*Error*), or not a video | none | Delete |
 
-- **Meets one or more profiles:** a note on its name: *Approved for:* and the profiles, one per line.
-- **Meets none:** the row is greyed out, and the cells that make it fail are light red, with a note:
-  - a rule every profile has in common: *Frame rate should be 50*;
-  - a codec no profile allows: *VC3/DNxHD is not an allowed codec.*;
-  - otherwise, compared with the profiles that allow its codec: *Max duration is 2:00:00 when using
-    H.264 Main* (the widest limit of those profiles, or all the values they allow).
-  - When every property is allowed by some profile with the codec, but no single profile allows them
-    all (say, short enough only for one and the right bitrate only for another), the cells the
-    nearest profile (the one with the fewest failures) does not allow are marked, naming it:
-    *Max duration is 0:00:30 when using ProRes 422 (Graphics)*.
-
-Videos not probed yet, or that could not be probed, are left unmarked.
+The name's note also carries what a supplier delivered the clip with through the ingest API, after
+the approval and an empty line: *Supplier*, *Title*, *Sport*, *League*, *Rights*, *Editor* and
+*Description*, a line each (empty ones left out). It is written when the tab is rebuilt, and kept
+by validation.
 
 ## When it runs
 
 - When Video Inbox is rebuilt (the asset watcher, or Inkorg → Uppdatera inkorgarna).
-- When a profile is edited (by the installed edit trigger, handleEdit: see docs/inbox-actions.md).
+- When a profile or an intention is edited (by the installed edit trigger, handleEdit: see
+  docs/inbox-actions.md).
 - On the asset watcher's runs, every minute: probe results are written by the probe job through
   the Sheets API, which does not count as an edit, so a new result is validated within a minute or
   so. A run only validates when something it depends on changed since the last validation (Video
@@ -54,3 +66,9 @@ Videos not probed yet, or that could not be probed, are left unmarked.
 
 The marks (colours and notes) of Video Inbox's rows are set by validation; colours or notes added
 there by hand are replaced at the next run.
+
+## Before intentions (until 2026-12-05)
+
+Each video was validated against every profile, and approved for all it met. A video that met none
+was compared with the profiles that allowed its codec, and the nearest one was named in the notes.
+The supplier now says what a clip is for, so it is held to that profile only.

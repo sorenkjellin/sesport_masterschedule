@@ -157,7 +157,8 @@ function lengthRulesOrError_(properties) {
  * about the clip but its length, with their Min and Max duration in whole seconds (null for none).
  * The clip is as its probe results stored on the file describe it (properties); probed is false
  * when it has none. The rules are those of validation.js: a trimmed clip is still the same codec,
- * size and so on.
+ * size and so on. A clip with an intention (sesport.intention) that is a profile is judged by that
+ * profile only; one without (from before intentions) by all of them.
  */
 function lengthRules_(properties) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -167,7 +168,7 @@ function lengthRules_(properties) {
   const inbox = ss.getSheetByName('Video Inbox');
   const headers = inbox && inbox.getLastColumn()
     ? inbox.getRange(1, 1, 1, inbox.getLastColumn()).getDisplayValues()[0].map(function (h) { return String(h).trim(); })
-    : INBOX_HEADERS.concat(PROBE_HEADERS);
+    : VIDEO_INBOX_HEADERS.concat(PROBE_HEADERS);
   const profiles = readProfiles_(profileSheet, headers);
   // The clip as a Video Inbox row ({ value, text } per column), from its stored results.
   const row = headers.map(function (h) {
@@ -176,8 +177,9 @@ function lengthRules_(properties) {
     return { value: cellValue_('', text), text: text };
   });
   const isLength = function (c) { return headers[c.col].toLowerCase() === 'duration'; };
+  const own = profileFor_(profiles, properties[INTENTION_PROPERTY]);
   const list = [];
-  profiles.list.forEach(function (p) {
+  (own ? [own] : profiles.list).forEach(function (p) {
     let min = null;
     let max = null;
     const allowed = profiles.columns.every(function (c, i) {

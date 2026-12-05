@@ -7,7 +7,9 @@ const crypto = require('node:crypto');
 
 // drivePuts(n): what the nth PUT to a Drive upload answers instead (e.g. 503), or nothing to answer normally.
 // inboxGrid: Video Inbox as rows of [{ formattedValue, note }] (changeable: fake.inboxGrid = …).
-function fakeGoogle({ sheetRows = [], onJob = () => {}, drivePuts = () => null, inboxGrid = [] } = {}) {
+// sheetRows: what any values range gives (the master schedule's Program tab), but Video Profiles'
+// ranges, which give profileRows.
+function fakeGoogle({ sheetRows = [], profileRows = [], onJob = () => {}, drivePuts = () => null, inboxGrid = [] } = {}) {
   const state = { inboxGrid };
   let drivePutCount = 0;
   const objects = new Map();   // "bucket/object" -> { data, generation, contentType }
@@ -112,7 +114,10 @@ function fakeGoogle({ sheetRows = [], onJob = () => {}, drivePuts = () => null, 
     if (/^\/v4\/spreadsheets\/[^/]+$/.exec(p) && url.searchParams.get('includeGridData') === 'true') {
       return send(res, 200, { sheets: [{ data: [{ rowData: state.inboxGrid.map((values) => ({ values })) }] }] });
     }
-    if ((m = /^\/v4\/spreadsheets\/[^/]+\/values\/(.+)$/.exec(p))) return send(res, 200, { range: decodeURIComponent(m[1]), values: sheetRows });
+    if ((m = /^\/v4\/spreadsheets\/[^/]+\/values\/(.+)$/.exec(p))) {
+      const range = decodeURIComponent(m[1]);
+      return send(res, 200, { range, values: /Video Profiles/.test(range) ? profileRows : sheetRows });
+    }
     if ((m = /^\/v2\/projects\/[^/]+\/locations\/[^/]+\/jobs\/([^/:]+):run$/.exec(p)) && req.method === 'POST') {
       const body = JSON.parse((await read(req)).toString());
       const env = {};

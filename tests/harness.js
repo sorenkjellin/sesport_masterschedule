@@ -358,7 +358,8 @@ function fakeDriveFiles(folders) {
       update(resource, id) {
         const f = findFakeFile(Object.values(folders), id);
         if (!f) throw new Error('File not found: ' + id);
-        Object.assign(f.properties, resource.properties);
+        // As Drive: a property set to null is removed.
+        Object.entries(resource.properties || {}).forEach(([k, v]) => { if (v === null) delete f.properties[k]; else f.properties[k] = v; });
         return { id };
       },
     },

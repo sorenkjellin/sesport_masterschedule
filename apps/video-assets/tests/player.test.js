@@ -209,6 +209,14 @@ test('the length rules: the profiles that allow all but the length, with their l
     { probed: true, profiles: [] }, 'wrong for every profile, whatever the length');
 });
 
+test('the length rules: a clip with an intention is judged by that profile only', () => {
+  const { gas } = project({ sheetName: 'Other', extraSheets: [PROFILE_SHEET()] });
+  const rules = (intention) => JSON.parse(JSON.stringify(gas.lengthRules_(Object.assign({ 'sesport.intention': intention }, PROBED))));
+  assert.deepEqual(rules('long form'), { probed: true, profiles: [{ name: 'Long form', min: 1200, max: 7200 }] });
+  assert.deepEqual(rules('Graphics'), { probed: true, profiles: [] }, 'its profile does not allow the clip');
+  assert.equal(rules('Highlights').profiles.length, 2, 'an intention that is no profile: all of them, as before intentions');
+});
+
 test('the length rules: a clip without stored results, or no profiles tab', () => {
   const { gas } = project({ sheetName: 'Other', extraSheets: [PROFILE_SHEET()] });
   assert.deepEqual(JSON.parse(JSON.stringify(gas.lengthRules_({}))), { probed: false, profiles: [] });

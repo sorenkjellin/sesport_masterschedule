@@ -12,7 +12,7 @@
 // The status a file that is not a video gets instead of being probed.
 const NOT_A_VIDEO = 'Not a video';
 
-// Columns F-P of "Video Inbox", after A-E (INBOX_HEADERS). The job finds them by these headers
+// Columns G-Q of "Video Inbox", after A-F (VIDEO_INBOX_HEADERS). The job finds them by these headers
 // (RESULT_HEADERS in services/media-probe/src/probe.js, plus its status column).
 const PROBE_HEADERS = ['Duration', 'Frame rate', 'Width', 'Height', 'Codec', 'Mbit', 'Scan', 'Bit depth',
   'Alpha', 'Audio', 'Probe status'];
@@ -38,7 +38,7 @@ function isProbeable_(mimeType) {
  * job could not be started; the statuses are then left empty, so the next rebuild tries again.
  */
 function startProbes_(sheet, files, statuses) {
-  const statusCol = INBOX_HEADERS.length + PROBE_HEADERS.length; // A-E, then F-P: P
+  const statusCol = VIDEO_INBOX_HEADERS.length + PROBE_HEADERS.length; // A-F, then G-Q: Q
   const todo = [];
   files.forEach(function (f, i) {
     if (isProbeable_(f.mimeType) && !String(statuses[i] || '').trim()) todo.push(i);
@@ -61,7 +61,7 @@ function startProbes_(sheet, files, statuses) {
 
 // --- Results stored on the file (Drive properties) --------------------------------------------------
 // A video's probe results go with it as Drive properties: the probe job stores them on the file
-// whenever it probes it, the Action column writes them again with the approved profiles when it
+// whenever it probes it, the Action column writes them again with the approved intention when it
 // moves the video (actions.js), and Video Assets reads them (videos.js), so videos in the production
 // folders need not be probed again. The keys are the probe job's
 // (services/media-probe/src/properties.js; a test keeps them the same).
@@ -86,7 +86,8 @@ const MAX_ASSET_PROBES = 500;
 
 /**
  * The Drive properties for the video on row of Video Inbox: its probe results, when they were
- * probed, and the profiles it is approved for (from the note on its name). {} when not probed.
+ * probed, its intention, and the profile it is approved for (validation.js: the first line of the
+ * note on its name). {} when not probed.
  */
 function inboxRowProperties_(sheet, row) {
   const width = sheet.getLastColumn();
@@ -100,9 +101,10 @@ function inboxRowProperties_(sheet, row) {
     if (cell && cell.text !== '') props[PROBE_PROPERTY_KEYS[h]] = String(cell.value).slice(0, 100);
   });
   props[PROBED_PROPERTY] = status.text.replace(/^Probed\s*/, '');
-  const note = sheet.getRange(row, headers.indexOf('Name') + 1).getNote();
-  const approved = /^Approved for:/.test(note) ? note.split('\n').slice(1).filter(Boolean) : [];
-  if (approved.length) props[APPROVED_PROPERTY] = approved.join(', ').slice(0, 100);
+  const intention = cells[headers.indexOf(INTENTION_HEADER)];
+  if (intention && intention.text) props[INTENTION_PROPERTY] = intention.text.slice(0, 100);
+  const approved = approvedFor_(sheet.getRange(row, headers.indexOf('Name') + 1).getNote());
+  if (approved) props[APPROVED_PROPERTY] = approved.slice(0, 100);
   return props;
 }
 

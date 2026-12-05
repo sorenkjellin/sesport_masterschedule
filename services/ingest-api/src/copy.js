@@ -22,6 +22,8 @@ function driveProperties(d) {
     'sesport.title': m.title,
     'sesport.sport': m.sport,
     'sesport.league': m.league || '',
+    // What the clip is for: the Video Profile the Asset Manager checks it against.
+    'sesport.intention': m.intention || '',
     'sesport.editor': m.editor || '',
     'sesport.territories': (r.territories || []).join(','),
     'sesport.platforms': (r.platforms || []).join(','),
