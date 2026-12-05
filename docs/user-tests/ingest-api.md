@@ -1,0 +1,30 @@
+# User tests: ingest API (suppliers delivering videos)
+
+Tests a person does with the live receiver (docs/ingest-api.md), beyond the unit tests. Tick a
+test when it has passed; untick it when a change affects it. The deliveries are made with the
+supplier's client, `tools/ingest-client/upload.js`, and Sportway's key:
+
+```sh
+SESPORT_INGEST_API=https://ingest-api-18989796213.europe-north1.run.app \
+SESPORT_INGEST_KEY="$(cat ~/ingest-key-Sportway.txt)" node tools/ingest-client/upload.js
+```
+
+Each test delivery lands in the real Inbox/Video and is mailed about: delete it afterwards with the
+Action column.
+
+## Phase 2: into the inbox
+
+- [ ] **1. A delivery reaches the inbox.** Deliver a short clip. *Expect:* the client ends with
+      `in_inbox` within a minute or so; the clip is in Inbox/Video in Drive, with the description
+      under its details; within a minute, the usual new-asset mail and a row in Video Inbox, probed
+      and validated like any upload.
+- [ ] **2. Sport and league from the master schedule.** Start the client without `--metadata`.
+      *Expect:* the sports and leagues listed are the master schedule's Program tab. Type a league
+      that is not there: the delivery is accepted, with a note naming it.
+- [ ] **3. A wrong key is refused.** Run the client with `SESPORT_INGEST_KEY=wrong`. *Expect:* 401,
+      "no key, or a key that is not valid"; nothing in the inbox.
+- [ ] **4. Delivering the same clip again.** Run the client again with the same `--external-id`.
+      *Expect:* "Already announced", the same delivery id, and no second clip in the inbox.
+- [ ] **5. A big clip, resumed.** Deliver a clip of several GB and break the connection during the
+      upload (switch Wi-Fi off for half a minute). *Expect:* the client says the connection broke,
+      resumes where it was, and the delivery ends `in_inbox` with the whole file.

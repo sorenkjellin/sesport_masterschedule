@@ -162,7 +162,8 @@ function deliveryService(deps) {
       if (a.eventType === 'OBJECT_FINALIZE' && a.bucketId === cfg.bucket && m) await uploaded(m[1]);
       return [204, null];
     }
-    if (url.pathname === '/healthz') return [200, { ok: true }];
+    // Not /healthz: Cloud Run keeps paths ending in z for itself.
+    if (url.pathname === '/health') return [200, { ok: true }];
 
     const supplier = supplierFor(deps.suppliers, req.headers.authorization);
     if (!supplier) return [401, { errors: ['no key, or a key that is not valid'] }];
