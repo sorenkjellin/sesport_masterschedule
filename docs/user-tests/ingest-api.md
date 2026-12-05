@@ -64,11 +64,11 @@ Action column.
 
 ## Phase 4: what our editors did (review)
 
-- [ ] **15. Moved to production.** Deliver a clip that its intention approves; move it to a Video
+- [x] **15. Moved to production.** Deliver a clip that its intention approves; move it to a Video
       subfolder with the Action column. *Expect:* the Delivery Log has a row (original, accepted,
       the folder, you); within a couple of minutes `status` shows `review: accepted`, and a callback
-      says so.
-- [ ] **16. Deleted.** Deliver a clip and delete it with the Action column. *Expect:* a row
+      says so. *(Passed 2026-12-05; the callback is untested until Sportway has a callbackUrl.)*
+- [x] **16. Deleted.** Deliver a clip and delete it with the Action column. *Expect:* a row
       (original, rejected); `review: rejected`.
 - [ ] **17. Replaced.** Deliver a clip, trim it (Spara), delete the original, and move the trimmed
       clip to production. *Expect:* two rows (original rejected, copy accepted); `review` goes
