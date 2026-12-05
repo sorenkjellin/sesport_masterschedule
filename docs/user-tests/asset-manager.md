@@ -32,12 +32,12 @@ DMC is staffed.
 
 Each clip is validated against the profile of its Intention (column D) only (since 2026-12-05).
 
-- [ ] **79. The new layout.** After the deploy, Inkorg → Uppdatera inkorgarna. *Expect:* Video
+- [x] **79. The new layout.** After the deploy, Inkorg → Uppdatera inkorgarna. *Expect:* Video
       Inbox has Intention (D) before Action (E); Size is F, the probe G–Q, Ready for edit R, and
       nothing right of R (the old Supplier … Description columns are gone, with their colours).
-- [ ] **80. No intention.** A clip uploaded by hand. *Expect:* Intention light red with the note
+- [x] **80. No intention.** A clip uploaded by hand. *Expect:* Intention light red with the note
       "Missing valid intention"; Action offers only Delete.
-- [ ] **81. Choose an intention.** Pick one from the Intention dropdown (the Video Profiles'
+- [x] **81. Choose an intention.** Pick one from the Intention dropdown (the Video Profiles'
       names). *Expect:* within seconds, the clip is validated against that profile: "Approved for:
       <intention>" on its name and the Video subfolders and Delete in Action, or the failing cells
       marked. Inkorg → Uppdatera inkorgarna keeps the choice.
