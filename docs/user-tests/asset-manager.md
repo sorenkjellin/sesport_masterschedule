@@ -15,6 +15,10 @@ DMC is staffed.
 - [ ] **5. A video in Inbox/Video.** Upload one. *Expect:* the mail links to Video Inbox ("probing
       1 video…"); the row goes Queued → Probed, and is validated within a minute (or at once with
       Inkorg → Validera videor).
+- [ ] **90. Validated as soon as it is probed.** Upload a video with an Intention (or deliver one
+      through the ingest API). *Expect:* within seconds of Probe status turning "Probed …", the row
+      is validated and Action has its dropdown, without waiting for the watcher. The probe job's log
+      says "Asked the Asset Manager to validate: validated".
 - [ ] **6. Not a video.** Drop a .txt into Inbox/Video. *Expect:* Probe status "Not a video", and
       only Delete in Action.
 
@@ -189,21 +193,21 @@ The original is never changed: each save makes a new clip next to it ("…-TRIM.
 Use clips you can spare, and at least one profile the clip fails only on codec or audio. Since
 2026-12-05 it converts to the clip's Intention only (tests 85–88); 57 tested the list before that.
 
-- [ ] **85. No intention.** Select a clip without an Intention (or with one that is no profile) and
+- [x] **85. No intention.** Select a clip without an Intention (or with one that is no profile) and
       choose Inkorg → Visa och ändra valt klipp. *Expect:* no window; a message "Du kan inte ändra
       ett klipp som inte har en Intention".
-- [ ] **86. The length verdict.** Open a clip its intention does not approve, whatever the length
+- [x] **86. The length verdict.** Open a clip its intention does not approve, whatever the length
       (e.g. the wrong frame rate). *Expect:* under the controls "Klippet uppfyller inte
       Intentionens krav".
-- [ ] **87. Straight to the summary.** Transkodera och Spara…. *Expect:* no "Hämtar profilerna…" and
+- [x] **87. Straight to the summary.** Transkodera och Spara…. *Expect:* no "Hämtar profilerna…" and
       no list: at once "Transkodera för <intention>?" with what changes, the size and time, the
       warnings, and the buttons Avbryt and Ok. Ok starts it; the new clip has the same Intention in
       Video Inbox.
-- [ ] **89. A delivered clip, trimmed.** Spara a part of a clip delivered through the ingest API.
+- [x] **89. A delivered clip, trimmed.** Spara a part of a clip delivered through the ingest API.
       *Expect:* the new clip's row has the same Intention, and the note on its name the same
       Supplier, Title, Sport, League, Rights and Editor; its Description is the supplier's, then
       what was done ("…, trimmad till bild …").
-- [ ] **88. Nothing to do.** Transkodera och Spara… on a clip its intention already approves.
+- [x] **88. Nothing to do.** Transkodera och Spara… on a clip its intention already approves.
       *Expect:* "Klippet godkänns redan." with only Stäng.
 
 - [x] **57. The list.** Open a clip no profile approves, and Transkodera och Spara…. *Expect:* every profile,

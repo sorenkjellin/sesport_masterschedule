@@ -480,6 +480,8 @@ function load(files, opts = {}) {
     },
     ScriptApp: {
       getOAuthToken: () => 'token',
+      // The web app's address (opts.webAppUrl), or null when it is not deployed as one.
+      getService: () => ({ getUrl: () => opts.webAppUrl || null }),
       getProjectTriggers: () => triggers.slice(),
       deleteTrigger: (t) => triggers.splice(triggers.indexOf(t), 1),
       newTrigger(handler) {
@@ -499,6 +501,11 @@ function load(files, opts = {}) {
       },
     },
     HtmlService: unexpected('HtmlService'),
+    ContentService: {
+      MimeType: { JSON: 'application/json', TEXT: 'text/plain' },
+      createTextOutput: (text) => ({ text, mimeType: 'text/plain', setMimeType(m) { this.mimeType = m; return this; },
+        getContent() { return this.text; } }),
+    },
     LockService: {
       getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }),
       getDocumentLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }),

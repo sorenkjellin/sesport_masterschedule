@@ -6,7 +6,9 @@
 #   scripts/push.sh master-schedule          test, build and push
 #   scripts/push.sh master-schedule --build  test and build only (to inspect apps/<app>/build)
 #
-# clasp push replaces every file in the Apps Script project with what is in build/.
+# clasp push replaces every file in the Apps Script project with what is in build/. An app with a
+# web app (apps/<app>/webapp-deployment-id holds its deployment's ID) then gets that deployment
+# moved to the new code: a web app runs a fixed version, not the latest push.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -54,6 +56,11 @@ if [ "$mode" = "--build" ]; then exit 0; fi
 
 cd "$dir"
 clasp push --force
+if [ -s "$dir/webapp-deployment-id" ]; then
+  deployment="$(tr -d '[:space:]' < "$dir/webapp-deployment-id")"
+  echo "Moving the web app ($deployment) to the new code..."
+  clasp update-deployment "$deployment" --description "scripts/push.sh $(cd "$root" && git rev-parse --short HEAD) $(date '+%Y-%m-%d %H:%M')"
+fi
 if [ -e "$dir/src/postDeployTests.js" ]; then
   echo
   echo "Now open postDeployTests in the Apps Script editor (clasp open-script) and press Run."

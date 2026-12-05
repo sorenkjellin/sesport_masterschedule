@@ -12,6 +12,8 @@ layout), shown in the Asset Manager's **Video Inbox** tab, and how to set it up.
 2. The job (`services/media-probe`) runs **ffprobe** on each video straight from Drive. ffprobe only
    fetches the parts of the file it needs, usually a few MB, so a video takes seconds.
 3. The job writes the columns, and *Probed <time>* in **Probe status**, or *Error: <reason>*.
+4. It then asks the Asset Manager to validate Video Inbox (below), so the clip's marks and Action
+   dropdown follow within seconds. Without that, the asset watcher validates at its next run.
 
 The columns stay with their video when the tab is rebuilt, and a probed video is not probed again.
 To probe a video again, clear its **Probe status** and choose Inkorg → Uppdatera inkorgarna.
@@ -95,6 +97,40 @@ The job is started as the person whose action rebuilt the tab: the watcher's acc
 like the DMC job (roles/run.jobsExecutorWithOverrides; docs/dmc-transfer.md, step 7). When it
 cannot be started, the statuses stay empty, so the next rebuild tries again, and the mail or the
 menu's message says why.
+
+## Validating as soon as the probe is done
+
+The Sheets API writes of the job are no edits, so nothing in the Asset Manager reacts to them; the
+asset watcher validates at its next run, which can be minutes away. So the job, once it has written
+its results, POSTs to the Asset Manager's **web app** (`apps/video-assets/src/webApp.js`), which
+validates if anything changed, under the same lock as the watcher and the Action column. The call
+carries a secret (Script Property `VALIDATE_SECRET`; the job's copy in Secret Manager). A failed
+call is only logged: the watcher still catches up.
+
+One-time setup (signed in as soren.k):
+
+1. Make the secret and give the job its copy:
+
+   ```sh
+   node -e "require('fs').writeFileSync(require('os').homedir()+'/asset-manager-validate-secret.txt', require('crypto').randomBytes(32).toString('base64url'), { mode: 0o600, flag: 'wx' })"
+   gcloud secrets create asset-manager-validate --project PROJECT --replication-policy user-managed \
+     --locations europe-north1 --data-file ~/asset-manager-validate-secret.txt
+   gcloud secrets add-iam-policy-binding asset-manager-validate --project PROJECT \
+     --member serviceAccount:media-probe@PROJECT.iam.gserviceaccount.com --role roles/secretmanager.secretAccessor
+   ```
+
+2. In the Asset Manager's Apps Script editor: **Project Settings → Script Properties**, add
+   `VALIDATE_SECRET` with the file's content (`pbcopy < ~/asset-manager-validate-secret.txt`
+   copies it). Then delete the file.
+3. Deploy the web app: `cd apps/video-assets && npx clasp create-deployment --description "Web app"`
+   (or Deploy → New deployment → Web app in the editor). It executes as you, and anyone may call it
+   (`appsscript.json`, `webapp`). Save the deployment's ID in `apps/video-assets/webapp-deployment-id`:
+   a web app runs a fixed version, and `scripts/push.sh video-assets` moves it to the new code after
+   each push. Its address, `https://script.google.com/macros/s/<ID>/exec`, stays the same.
+4. Put the address in `services/media-probe/job.env` as `VALIDATE_URL`, and deploy the job
+   (`scripts/deploy-media-probe.sh`).
+5. `runPostDeployTests`: **Web app: validation when probed** shows the address. The job's log says
+   "Asked the Asset Manager to validate: …" after each run.
 
 ## When something goes wrong
 

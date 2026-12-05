@@ -406,9 +406,10 @@ function liveProject({ dmcJob = DMC_JOB, properties = {}, cloud = {}, sharing = 
     properties: {
       VIDEO_FOLDER_ID: 'VID', IMAGES_FOLDER_ID: 'PRODIMAGES', DMC_GCP_PROJECT: 'sesport',
       WATCH_FOLDER_ID: 'WATCHED', WATCH_RECIPIENTS: 'watch@example.com', WATCH_RUN_AS: 'User@example.com',
-      PROXY_BUCKET: 'proxies-bucket', PROXY_KEY_ID: 'GOOG1EKEYID', PROXY_KEY_SECRET: 'secret',
+      PROXY_BUCKET: 'proxies-bucket', PROXY_KEY_ID: 'GOOG1EKEYID', PROXY_KEY_SECRET: 'secret', VALIDATE_SECRET: 'validate-secret',
       ...properties,
     },
+    webAppUrl: 'https://script.google.com/macros/s/DEPLOYMENT/exec',
     folders: { VID: fakeFolder({ id: 'VID', name: 'Video', folders: [{ name: 'Editorial' }, { name: 'Commercials' }] }),
       PRODIMAGES: productionFolders().PRODIMAGES,
       WATCHED: fakeFolder({ id: 'WATCHED', name: 'Watched', folders: inboxFolders }) },
@@ -424,7 +425,7 @@ test('runPostDeployTests passes on a correctly set up project and logs every che
   const gas = liveProject();
   const summary = gas.runPostDeployTests();
   const failed = gas.fakes.logs.filter((l) => !l.startsWith('PASS') && /^(WARN|FAIL)/.test(l));
-  assert.equal(summary, '13 passed, 0 warnings, 0 failed', failed.join('\n'));
+  assert.equal(summary, '14 passed, 0 warnings, 0 failed', failed.join('\n'));
   assert.ok(gas.fakes.logs.some((l) => /^PASS +Video Assets sheet +1 videos listed$/.test(l)));
   assert.ok(gas.fakes.logs.some((l) => /^PASS +Drive: watched asset folder +"Watched", mails watch@example.com; lists "Video" in Video Inbox and "Images" in Image Inbox$/.test(l)));
 });
@@ -489,7 +490,7 @@ test('runPostDeployTests: the DMC permissions check fails when the job may not r
 
 test('runPostDeployTests: the DMC permissions check warns when it cannot see the password\'s access', () => {
   const gas = liveProject({ cloud: { secretPolicy: null } });
-  assert.equal(gas.runPostDeployTests(), '12 passed, 1 warnings, 0 failed');
+  assert.equal(gas.runPostDeployTests(), '13 passed, 1 warnings, 0 failed');
   assert.ok(gas.fakes.logs.some((l) => /^WARN +Playout: permissions .*read "Video"; secret dmc-ftp-password not checked/.test(l)));
 });
 
@@ -509,7 +510,7 @@ test('installWatcherTrigger replaces the runner\'s watcher triggers with one eve
 test('runPostDeployTests: the trigger check follows WATCH_RUN_AS', () => {
   const other = liveProject({ properties: { WATCH_RUN_AS: 'owner@example.com' } });
   other.fakes.triggers.splice(0, 1); // the watcher's trigger is the owner's
-  assert.equal(other.runPostDeployTests(), '13 passed, 0 warnings, 0 failed');
+  assert.equal(other.runPostDeployTests(), '14 passed, 0 warnings, 0 failed');
   assert.ok(other.fakes.logs.some((l) => l.includes('not checkForNewAssets (WATCH_RUN_AS: the watcher runs as owner@example.com)')));
 
   const mine = liveProject();
@@ -534,14 +535,14 @@ test('runPostDeployTests counts the new-clip and normalise job lists as kept by 
   const gas = liveProject({ properties: { NEW_CLIP_JOBS: '[]', IMAGE_NORMALISE_JOBS: '[]' } });
   gas.runPostDeployTests();
   assert.match(gas.fakes.logs.find((l) => l.includes('Script Properties')),
-    /^PASS +Script Properties +11 in all: .*kept by the script IMAGE_NORMALISE_JOBS, NEW_CLIP_JOBS$/);
+    /^PASS +Script Properties +12 in all: .*kept by the script IMAGE_NORMALISE_JOBS, NEW_CLIP_JOBS$/);
 });
 
 test('runPostDeployTests lists the Script Properties by name and warns about unused ones', () => {
   const gas = liveProject({ properties: { LAST_CHECK_TIME: '2026-11-20T10:00:00Z' } });
   gas.runPostDeployTests();
   assert.match(gas.fakes.logs.find((l) => l.includes('Script Properties')),
-    /^PASS +Script Properties +10 in all: the 5 required; optional PROXY_BUCKET, PROXY_KEY_ID, PROXY_KEY_SECRET, WATCH_RUN_AS; kept by the script LAST_CHECK_TIME$/);
+    /^PASS +Script Properties +11 in all: the 5 required; optional PROXY_BUCKET, PROXY_KEY_ID, PROXY_KEY_SECRET, VALIDATE_SECRET, WATCH_RUN_AS; kept by the script LAST_CHECK_TIME$/);
   assert.ok(!gas.fakes.logs.join('\n').includes('2026-11-20T10:00:00Z'), 'no values in the log');
   assert.ok(!gas.fakes.logs.join('\n').includes('GOOG1EKEYID'), 'not the key\'s ID either');
 
@@ -720,7 +721,7 @@ test('refreshInboxLists says which subfolder is missing instead of failing', () 
 
 test('runPostDeployTests warns when the watched folder has no Video or Images subfolder', () => {
   const gas = liveProject({ inboxFolders: [{ id: 'INBOXVIDEO', name: 'Video' }] });
-  assert.equal(gas.runPostDeployTests(), '12 passed, 1 warnings, 0 failed');
+  assert.equal(gas.runPostDeployTests(), '13 passed, 1 warnings, 0 failed');
   assert.ok(gas.fakes.logs.some((l) => /^WARN +Drive: watched asset folder .*; no subfolder "Images" \(for Image Inbox\)$/.test(l)));
 });
 
@@ -1503,6 +1504,39 @@ function minuteProject() {
   return p;
 }
 
+// --- The web endpoint the probe job calls (webApp.js) ----------------------------------------------
+
+test('the web endpoint validates at once when the probe job asks with the secret, and only then', () => {
+  const p = minuteProject();
+  const post = (body) => {
+    const out = p.gas.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } });
+    assert.equal(out.mimeType, 'application/json');
+    return JSON.parse(out.getContent());
+  };
+  p.inbox.getRange(2, 8).setValue(25); // the job has written a new result: 25 fps
+  assert.deepEqual(post({ secret: 'x', action: 'validate' }), { ok: false, error: 'not allowed' }, 'no secret set: nobody may');
+  p.gas.PropertiesService.getScriptProperties().setProperty('VALIDATE_SECRET', 'the-secret');
+  assert.deepEqual(post({ secret: 'the-secre', action: 'validate' }), { ok: false, error: 'not allowed' });
+  assert.deepEqual(post('{not json'), { ok: false, error: 'the body is not JSON' });
+  assert.deepEqual(post({ secret: 'the-secret', action: 'delete' }), { ok: false, error: 'unknown action' });
+  assert.equal(p.validations(), 0, 'nothing validated yet');
+  assert.deepEqual(post({ secret: 'the-secret', action: 'validate' }), { ok: true, validated: true });
+  assert.equal(p.inbox.notes.get('1,7'), 'Frame rate should be 50', 'validated at once');
+  assert.deepEqual(post({ secret: 'the-secret', action: 'validate' }), { ok: true, validated: false }, 'nothing new since');
+  p.gas.LockService.getScriptLock = () => ({ tryLock: () => false, releaseLock() {} });
+  assert.deepEqual(post({ secret: 'the-secret', action: 'validate' }), { ok: true, busy: true }, 'a move in progress: the watcher catches up');
+});
+
+test('runPostDeployTests: the web app warns until it is deployed with its secret', () => {
+  const unset = liveProject({ properties: { VALIDATE_SECRET: '' } });
+  unset.runPostDeployTests();
+  assert.ok(unset.fakes.logs.some((l) => /^WARN +Web app: validation when probed +VALIDATE_SECRET is not set/.test(l)), unset.fakes.logs.join('\n'));
+  const live = liveProject();
+  live.runPostDeployTests();
+  assert.ok(live.fakes.logs.some((l) => /^PASS +Web app: validation when probed +deployed at https:\/\/script\.google\.com\/macros\/s\/DEPLOYMENT\/exec/.test(l)));
+  assert.ok(!live.fakes.logs.join('\n').includes('validate-secret'), 'never the secret');
+});
+
 test('a watcher run with nothing changed does not validate (or touch the sheet)', () => {
   const p = minuteProject();
   p.gas.checkForNewAssets();
@@ -1561,7 +1595,7 @@ test('runPostDeployTests: the proxy checks name the job, the bucket and what its
 
 test('runPostDeployTests: the proxy checks only warn while the player is not set up', () => {
   const gas = liveProject({ properties: { PROXY_BUCKET: '', PROXY_KEY_ID: '', PROXY_KEY_SECRET: '' } });
-  assert.equal(gas.runPostDeployTests(), '11 passed, 2 warnings, 0 failed');
+  assert.equal(gas.runPostDeployTests(), '12 passed, 2 warnings, 0 failed');
   assert.ok(gas.fakes.logs.some((l) => /^WARN +Video proxy: signing key +not set: PROXY_BUCKET, PROXY_KEY_ID, PROXY_KEY_SECRET/.test(l)));
 });
 

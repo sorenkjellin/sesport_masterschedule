@@ -335,3 +335,39 @@ test('probeToDrive marks each video as it is done; a failure to mark is only log
   assert.equal(failed, 0);
   assert.deepEqual(order, ['stored a', 'marked a', 'stored b', 'marked b', 'stored c', 'marked c'], 'row by row, after storing');
 });
+
+test('askToValidate: asks the Asset Manager with the secret, through Apps Script\'s redirect; failures only log', async () => {
+  const { askToValidate } = require('../src/main');
+  const seen = [];
+  let answer = { ok: true, validated: true };
+  // Like an Apps Script web app: the POST runs doPost, then redirects to where its output is read.
+  const server = http.createServer(async (req, res) => {
+    const parts = [];
+    for await (const c of req) parts.push(c);
+    seen.push({ method: req.method, url: req.url, body: Buffer.concat(parts).toString() });
+    if (req.method === 'POST') { res.writeHead(302, { Location: '/echo' }); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(answer));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/exec`;
+  const warn = console.warn;
+  const log = console.log;
+  console.warn = () => {};
+  console.log = () => {};
+  try {
+    assert.equal(await askToValidate({ VALIDATE_URL: url, VALIDATE_SECRET: 'the-secret\n' }), 'validated');
+    assert.deepEqual(seen.map((s) => [s.method, s.url]), [['POST', '/exec'], ['GET', '/echo']]);
+    assert.deepEqual(JSON.parse(seen[0].body), { secret: 'the-secret', action: 'validate' }, 'the secret without its newline');
+    answer = { ok: true, busy: true };
+    assert.equal(await askToValidate({ VALIDATE_URL: url, VALIDATE_SECRET: 's' }), 'busy, the watcher will validate');
+    answer = { ok: false, error: 'not allowed' };
+    assert.equal(await askToValidate({ VALIDATE_URL: url, VALIDATE_SECRET: 's' }), 'refused: not allowed');
+    assert.equal(await askToValidate({ VALIDATE_URL: url }), 'not set up');
+    assert.match(await askToValidate({ VALIDATE_URL: 'http://127.0.0.1:1/exec', VALIDATE_SECRET: 's' }), /^failed: /);
+  } finally {
+    console.warn = warn;
+    console.log = log;
+    server.close();
+  }
+});

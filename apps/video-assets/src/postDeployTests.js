@@ -15,7 +15,7 @@ function runPostDeployTests() {
     return scriptPropertiesCheck_(
       ['VIDEO_FOLDER_ID', 'IMAGES_FOLDER_ID', 'DMC_GCP_PROJECT', 'WATCH_FOLDER_ID', 'WATCH_RECIPIENTS'],
       ['DMC_REGION', 'DMC_JOB', 'PROBE_JOB', 'WATCH_SUBJECT_PREFIX', 'WATCH_RUN_AS',
-        'PROXY_BUCKET', 'PROXY_KEY_ID', 'PROXY_KEY_SECRET', 'PROXY_JOB'],
+        'PROXY_BUCKET', 'PROXY_KEY_ID', 'PROXY_KEY_SECRET', 'PROXY_JOB', VALIDATE_SECRET_KEY],
       // Written while a new clip is made (player.js) or images are normalised (images.js).
       [DRIVE_WATCH_STATE_KEY, VALIDATION_STATE_KEY, NEW_CLIP_JOBS_KEY, IMAGE_JOBS_KEY]);
   });
@@ -200,6 +200,15 @@ function runPostDeployTests() {
       (account && folders.length ? `; ${account} can edit this spreadsheet, ${folders.map(function (f) { return '"' + f.getName() + '"'; }).join(' and ')}` : '') +
       `; ${last.createTime ? `last run ${last.createTime}${last.completionStatus ? ' ' + last.completionStatus : ''}` : 'never run'}`;
     return unchecked.length ? { warn: detail + '; ' + unchecked.join('; ') } : detail;
+  });
+
+  // The web endpoint the probe job asks to validate (webApp.js). Only read: it is not called.
+  check('Web app: validation when probed', function () {
+    const later = 'the Action dropdowns wait for the watcher (docs/media-probe.md, "Validating as soon as the probe is done")';
+    if (!optionalProperty_(VALIDATE_SECRET_KEY, '')) return { warn: `${VALIDATE_SECRET_KEY} is not set, so ${later}` };
+    const url = ScriptApp.getService().getUrl();
+    if (!url) return { warn: `not deployed as a web app, so ${later}` };
+    return `deployed at ${url}; the probe job needs this address (VALIDATE_URL) and the same secret`;
   });
 
   // The key the player's links are signed with: reading a status that is not there must give "not

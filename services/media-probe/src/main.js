@@ -105,6 +105,38 @@ async function probeAll(ids, { api, sheet, timeZone = 'Europe/Stockholm', run, n
   return failed;
 }
 
+/**
+ * Asks the Asset Manager to validate Video Inbox now (its web endpoint, apps/video-assets/src/
+ * webApp.js), so the Action dropdowns follow the results within seconds instead of at the asset
+ * watcher's next run. VALIDATE_URL and VALIDATE_SECRET (from Secret Manager) say where and how;
+ * without them, or when the call fails, the watcher validates as before: this only logs.
+ * Resolves what happened, for the log and the tests.
+ */
+async function askToValidate(env, { fetchFn = fetch, timeoutMs = 60000 } = {}) {
+  const url = String(env.VALIDATE_URL || '').trim();
+  const secret = String(env.VALIDATE_SECRET || '').trim();
+  if (!url || !secret) return 'not set up';
+  try {
+    // Apps Script answers a POST with a redirect to the result, which fetch follows.
+    const res = await fetchFn(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret, action: 'validate' }), redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+    const text = await res.text();
+    let answer = null;
+    try { answer = JSON.parse(text); } catch (e) { /* an error page */ }
+    if (!res.ok || !answer || !answer.ok) {
+      const why = answer && answer.error ? answer.error : `${res.status} ${text.replace(/\s+/g, ' ').slice(0, 200)}`;
+      console.warn(`The Asset Manager did not validate (${why}); the watcher will`);
+      return 'refused: ' + why;
+    }
+    const what = answer.busy ? 'busy, the watcher will validate' : answer.validated ? 'validated' : 'nothing new to validate';
+    console.log('Asked the Asset Manager to validate: ' + what);
+    return what;
+  } catch (e) {
+    console.warn(`The Asset Manager could not be asked to validate (${e.message}); the watcher will`);
+    return 'failed: ' + e.message;
+  }
+}
+
 async function main(env) {
   const toDrive = env.TARGET === 'drive';
   const missing = (toDrive ? ['FILE_IDS'] : ['SPREADSHEET_ID', 'FILE_IDS']).filter((k) => !env[k]);
@@ -123,6 +155,8 @@ async function main(env) {
     sheet: { spreadsheetId: env.SPREADSHEET_ID, sheetName: env.SHEET_NAME || 'Video Inbox' },
     timeZone: env.TIME_ZONE || 'Europe/Stockholm',
   });
+  // The inbox's results are in the sheet: have them validated now (the dropdowns follow).
+  if (!toDrive) await askToValidate(env);
   if (failed) process.exitCode = 1;
 }
 
@@ -133,4 +167,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { STATUS_HEADER, stamp, logLine, taskFileIds, probeAll, probeToDrive, main };
+module.exports = { STATUS_HEADER, stamp, logLine, taskFileIds, probeAll, probeToDrive, askToValidate, main };

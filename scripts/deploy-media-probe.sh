@@ -22,6 +22,16 @@ echo "Running the job's tests..."
   exit 1
 }
 
+# Optional: the Asset Manager's web app, which the job asks to validate as soon as it has written
+# its results (docs/media-probe.md, "Validating as soon as the probe is done"). Without it, the
+# asset watcher validates within a few minutes.
+env_vars="SPREADSHEET_ID=$SPREADSHEET_ID"
+secrets=()
+if [ -n "${VALIDATE_URL:-}" ]; then
+  env_vars="$env_vars,VALIDATE_URL=$VALIDATE_URL"
+  secrets=(--set-secrets "VALIDATE_SECRET=${VALIDATE_SECRET_NAME:-asset-manager-validate}:latest")
+fi
+
 # The job's own settings; FILE_IDS, TARGET and REQUESTED_BY are added by the Asset Manager for each
 # run. Up to 4 tasks at a time: a backfill of Video Assets (TARGET=drive) is split into tasks.
 # No retries: a video that cannot be probed gets its reason in "Probe status", and a retry would
@@ -31,7 +41,8 @@ gcloud run jobs deploy "$JOB" \
   --region "$REGION" \
   --source "$dir" \
   --service-account "$SERVICE_ACCOUNT@$GCP_PROJECT.iam.gserviceaccount.com" \
-  --set-env-vars "SPREADSHEET_ID=$SPREADSHEET_ID" \
+  --set-env-vars "$env_vars" \
+  ${secrets[@]+"${secrets[@]}"} \
   --tasks 1 \
   --parallelism 4 \
   --max-retries 0 \
