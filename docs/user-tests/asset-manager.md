@@ -15,7 +15,7 @@ DMC is staffed.
 - [ ] **5. A video in Inbox/Video.** Upload one. *Expect:* the mail links to Video Inbox ("probing
       1 video…"); the row goes Queued → Probed, and is validated within a minute (or at once with
       Inkorg → Validera videor).
-- [ ] **90. Validated as soon as it is probed.** Upload a video with an Intention (or deliver one
+- [x] **90. Validated as soon as it is probed.** Upload a video with an Intention (or deliver one
       through the ingest API). *Expect:* within seconds of Probe status turning "Probed …", the row
       is validated and Action has its dropdown, without waiting for the watcher. The probe job's log
       says "Asked the Asset Manager to validate: validated".
