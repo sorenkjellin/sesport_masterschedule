@@ -16,7 +16,8 @@ function runPostDeployTests() {
       ['VIDEO_FOLDER_ID', 'IMAGES_FOLDER_ID', 'DMC_GCP_PROJECT', 'WATCH_FOLDER_ID', 'WATCH_RECIPIENTS'],
       ['DMC_REGION', 'DMC_JOB', 'PROBE_JOB', 'WATCH_SUBJECT_PREFIX', 'WATCH_RUN_AS',
         'PROXY_BUCKET', 'PROXY_KEY_ID', 'PROXY_KEY_SECRET', 'PROXY_JOB'],
-      [DRIVE_WATCH_STATE_KEY, VALIDATION_STATE_KEY]);
+      // Written while a new clip is made (player.js) or images are normalised (images.js).
+      [DRIVE_WATCH_STATE_KEY, VALIDATION_STATE_KEY, NEW_CLIP_JOBS_KEY, IMAGE_JOBS_KEY]);
   });
 
   check('Video Assets sheet', function () {

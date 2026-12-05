@@ -530,6 +530,13 @@ test('runPostDeployTests: the trigger check follows WATCH_RUN_AS', () => {
   assert.ok(unset.fakes.logs.some((l) => /^WARN +Triggers +WATCH_RUN_AS is not set/.test(l)));
 });
 
+test('runPostDeployTests counts the new-clip and normalise job lists as kept by the script', () => {
+  const gas = liveProject({ properties: { NEW_CLIP_JOBS: '[]', IMAGE_NORMALISE_JOBS: '[]' } });
+  gas.runPostDeployTests();
+  assert.match(gas.fakes.logs.find((l) => l.includes('Script Properties')),
+    /^PASS +Script Properties +11 in all: .*kept by the script IMAGE_NORMALISE_JOBS, NEW_CLIP_JOBS$/);
+});
+
 test('runPostDeployTests lists the Script Properties by name and warns about unused ones', () => {
   const gas = liveProject({ properties: { LAST_CHECK_TIME: '2026-11-20T10:00:00Z' } });
   gas.runPostDeployTests();
