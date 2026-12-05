@@ -8,9 +8,10 @@ const crypto = require('node:crypto');
 // drivePuts(n): what the nth PUT to a Drive upload answers instead (e.g. 503), or nothing to answer normally.
 // inboxGrid: Video Inbox as rows of [{ formattedValue, note }] (changeable: fake.inboxGrid = …).
 // sheetRows: what any values range gives (the master schedule's Program tab), but Video Profiles'
-// ranges, which give profileRows.
-function fakeGoogle({ sheetRows = [], profileRows = [], onJob = () => {}, drivePuts = () => null, inboxGrid = [] } = {}) {
-  const state = { inboxGrid };
+// ranges, which give profileRows, and the Delivery Log's, which give logRows (changeable:
+// fake.logRows = …; null: no such tab, as Sheets answers then).
+function fakeGoogle({ sheetRows = [], profileRows = [], logRows = null, onJob = () => {}, drivePuts = () => null, inboxGrid = [] } = {}) {
+  const state = { inboxGrid, logRows };
   let drivePutCount = 0;
   const objects = new Map();   // "bucket/object" -> { data, generation, contentType }
   const driveFiles = new Map(); // id -> { name, parents, description, properties, mimeType, data }
@@ -116,6 +117,10 @@ function fakeGoogle({ sheetRows = [], profileRows = [], onJob = () => {}, driveP
     }
     if ((m = /^\/v4\/spreadsheets\/[^/]+\/values\/(.+)$/.exec(p))) {
       const range = decodeURIComponent(m[1]);
+      if (/Delivery Log/.test(range)) {
+        if (!state.logRows) return send(res, 400, { error: { code: 400, message: `Unable to parse range: ${range}` } });
+        return send(res, 200, { range, values: state.logRows });
+      }
       return send(res, 200, { range, values: /Video Profiles/.test(range) ? profileRows : sheetRows });
     }
     if ((m = /^\/v2\/projects\/[^/]+\/locations\/[^/]+\/jobs\/([^/:]+):run$/.exec(p)) && req.method === 'POST') {
@@ -136,6 +141,7 @@ function fakeGoogle({ sheetRows = [], profileRows = [], onJob = () => {}, driveP
     resolve({
       base, objects, driveFiles, jobs,
       set inboxGrid(g) { state.inboxGrid = g; },
+      set logRows(r) { state.logRows = r; },
       bases: { storage: base, drive: base, sheets: base, run: base },
       close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }),
     });

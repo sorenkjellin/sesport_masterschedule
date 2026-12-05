@@ -1,8 +1,8 @@
 # Plan: an API for suppliers to deliver videos to Video Inbox
 
-Status: phase 1 (the documentation for Sportway) written; phase 2 built: the receiver is live
-(services/ingest-api, docs/ingest-api.md); phase 3 (the verdict and callbacks) live since
-2026-12-05. Intentions (below) built 2026-12-05, not yet deployed. Before Sportway uses it:
+Status: phase 1 (the documentation for Sportway) written; phases 2 and 3 live (services/ingest-api,
+docs/ingest-api.md), with intentions, since 2026-12-05. Phase 4 (review from the Delivery Log,
+Video Assets' columns, post-deploy checks) built 2026-12-05. Before Sportway uses it:
 ingest.sesport.tv.
 
 External suppliers deliver clips over HTTPS, with metadata, and ask how each clip is doing. A
@@ -252,8 +252,12 @@ depends on Video Inbox's headers and notes.)
      video-proxy job copies the intention, the `sesport.*` delivery properties, `sesport.delivery`
      included, and the supplier's description). So several files can carry one delivery's id:
      `review` must tell the original from its copies.
-   - The editorial columns in Video Assets.
-   - Post-deploy checks for the service, bucket, key and the Program tab share.
+     Built: the Action column writes a **Delivery Log** tab (Role original or copy, by
+     `sesport.copyOf`), which the sweep reads (services/ingest-api/src/review.js). A clip moved or
+     deleted in Drive itself is not logged: its review stays pending.
+   - The editorial columns in Video Assets: built as columns I–P (Intention and the delivery's
+     metadata); the probe results there are the note on the name. (Decided 2026-12-05.)
+   - Post-deploy checks: `scripts/check-ingest-api.sh`, run after every deploy.
 
 ## Still open (not blocking phase 1)
 

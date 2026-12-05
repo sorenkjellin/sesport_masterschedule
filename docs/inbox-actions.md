@@ -28,6 +28,10 @@ any change here.
   - **other content**: the moved file gets a suffix before its extension, `clip.mov` becoming
     `clip-001.mov` (then `-002` …), since Video Assets and playout cannot tell two files with the same
     name apart.
+- **A clip delivered through the ingest API** (and a copy trimmed or converted from one) also gets a
+  row in the **Delivery Log** tab: accepted (moved, with the folder) or rejected (deleted), who chose,
+  and whether it was the delivered file or a copy. The ingest API tells the supplier from it
+  (`review`, docs/ingest-api.md).
 - **Delete:** the file goes to the trash. In a shared drive, it can be restored from the trash for
   30 days.
 

@@ -9,10 +9,13 @@
 //     supplier's callback secret (X-Sesport-Signature: sha256=<hex HMAC-SHA256 of the body>), retried
 //     with growing gaps for 24 hours;
 //   - takes it off the open list when nothing more can happen to it.
+// Before that, it applies the Delivery Log's reviews (review.js): a delivery whose review changes is
+// opened again, so its callback goes out in the same sweep.
 'use strict';
 const crypto = require('node:crypto');
 const { publicView } = require('./deliveries');
 const { readVerdicts } = require('./verdict');
+const { applyReviews } = require('./review');
 
 const CALLBACK_TIMEOUT_MS = 10000;
 const CALLBACK_GIVE_UP_MS = 24 * 3600 * 1000;
@@ -25,14 +28,19 @@ const signBody = (secret, body) => 'sha256=' + crypto.createHmac('sha256', secre
 
 /**
  * deps: { api, store, suppliers, cfg: { inboxSpreadsheetId, inboxSheet }, now, log, callbackFetch }
- * Resolves counts: { open, checked, failed, left, sent, retried, closed }.
+ * Resolves counts: { reviewed, open, checked, failed, left, sent, retried, closed }.
  */
 async function sweep(deps) {
   const { api, store, cfg } = deps;
   const now = deps.now || (() => new Date());
   const log = deps.log || console.log;
   const post = deps.callbackFetch || fetch;
-  const counts = { open: 0, checked: 0, failed: 0, left: 0, sent: 0, retried: 0, closed: 0 };
+  const counts = { reviewed: 0, open: 0, checked: 0, failed: 0, left: 0, sent: 0, retried: 0, closed: 0 };
+  try {
+    counts.reviewed = await applyReviews({ api, store, cfg, now, log });
+  } catch (e) {
+    log(`Reviews not applied: ${e.message}`);
+  }
   const ids = await store.openIds();
   counts.open = ids.length;
   let verdicts = null;

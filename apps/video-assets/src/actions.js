@@ -128,7 +128,7 @@ function handleEdit(e) {
   // Moving takes a few seconds: say so straight away.
   const name = sheet.getRange(e.range.getRow(), headers.indexOf('Name') + 1).getDisplayValue();
   toast_(choice === DELETE_CHOICE ? `Deleting "${name}"…` : `Moving "${name}" to ${choice}…`, list.sheet, 5);
-  runInboxAction_(list, sheet, e.range.getRow(), choice);
+  runInboxAction_(list, sheet, e.range.getRow(), choice, editorOf_(e));
 }
 
 /** Whether range (an edit in Video Inbox) touches the Intention column below the header. */
@@ -202,8 +202,11 @@ function runVideoAssetAction_(sheet, row, choice, requestedBy) {
   }
 }
 
-/** Moves (or trashes) the file on row of an inbox tab as choice says, then rebuilds the tab. */
-function runInboxAction_(list, sheet, row, choice) {
+/**
+ * Moves (or trashes) the file on row of an inbox tab as choice says, then rebuilds the tab. A clip
+ * delivered through the ingest API gets a row in the Delivery Log (deliveryLog.js), by who chose.
+ */
+function runInboxAction_(list, sheet, row, choice, by) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
@@ -212,11 +215,14 @@ function runInboxAction_(list, sheet, row, choice) {
   const name = sheet.getRange(row, nameCol).getDisplayValue();
   try {
     const file = DriveApp.getFileById(id);
+    // Read before it is moved or trashed: whether it was delivered (the Delivery Log).
+    const delivered = list.probe ? filePropertiesOrNone_(id) : {};
     let done;
     if (choice === DELETE_CHOICE) {
       file.setTrashed(true);
       done = `"${name}" ligger nu i papperskorgen`;
       if (list.probe) leaveInbox_(id);
+      logDeliveryOutcome_(id, name, delivered, 'rejected', '', by);
     } else {
       // Only an approved video may be moved, whatever was typed or pasted.
       if (list.probe && !/^Approved for/.test(sheet.getRange(row, nameCol).getNote())) {
@@ -231,6 +237,8 @@ function runInboxAction_(list, sheet, row, choice) {
         file.setTrashed(true);
         done = `"${name}" fanns redan i ${choice} med samma innehåll: inkorgens kopia ligger nu i papperskorgen`;
         if (list.probe) leaveInbox_(id);
+        // Its content is in production: taken in.
+        logDeliveryOutcome_(id, name, delivered, 'accepted', choice, by);
       } else {
         const newName = freeFileName_(target, file);
         // The probe results go with the video (mediaProbe.js), so Video Assets need not probe it.
@@ -242,6 +250,7 @@ function runInboxAction_(list, sheet, row, choice) {
         // Its proxies go.
         if (list.probe) leaveInbox_(id);
         file.moveTo(target);
+        logDeliveryOutcome_(id, newName, delivered, 'accepted', choice, by);
         done = newName === name ? `"${name}" är flyttad till ${choice}` : `"${name}" är flyttad till ${choice} som "${newName}"`;
       }
     }

@@ -34,9 +34,12 @@ function recipientByChoice_(choice) {
   return recipients_().filter(function (r) { return r.choice === choice; })[0] || null;
 }
 
-/** Video Assets' headers: the columns from Drive, Action, and Recipient status. */
+/**
+ * Video Assets' headers: the columns from Drive, Action, Recipient status, then what the clip is for
+ * and what a supplier delivered it with (videos.js).
+ */
 function videoAssetHeaders_() {
-  return VIDEO_DRIVE_HEADERS.concat(['Action', RECIPIENT_STATUS_HEADER]);
+  return VIDEO_DRIVE_HEADERS.concat(['Action', RECIPIENT_STATUS_HEADER], VIDEO_DELIVERY_HEADERS);
 }
 
 /** Whether a status ("Playout: Skickar …", or an older one without a name) is a send on its way. */

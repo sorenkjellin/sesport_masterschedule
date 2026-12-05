@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const trimLib = require('../src/trim');
-const { trim, proxyObject, madeName } = require('../src/main');
+const { trim, proxyObject, madeName, inherited } = require('../src/main');
 const { googleApi } = require('../src/google');
 
 const has = (cmd, args) => { try { return execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'] }).toString(); } catch (e) { return null; } };
@@ -146,7 +146,8 @@ test('end to end: a ProRes clip is trimmed into a new clip of exactly its frames
     assert.equal(up.description, 'Hela matchen.\n\nMål.mov, trimmad till bild 20–69, av a@b 2026-11-30 12:00 UTC.',
       'the supplier\'s description, then what was done');
     assert.deepEqual(up.properties, { 'sesport.intention': 'Editorial stories', 'sesport.delivery': 'dlv_1', 'sesport.supplier': 'Sportway',
-      'sesport.title': 'Morgondagens Stjärnor', 'sesport.rightsTo': '2027-05-31' }, 'its intention and delivery, not its probe results');
+      'sesport.title': 'Morgondagens Stjärnor', 'sesport.rightsTo': '2027-05-31', 'sesport.copyOf': 'F' },
+      'its intention and delivery, and which file it is a copy of; not its probe results');
     assert.deepEqual(frameHashes(up.kept), frameHashes(original).slice(20, 70), 'exactly frames 20–69, unchanged');
     assert.ok(fs.readFileSync(original).equals(before), 'the original is as it was');
     const tc = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', up.kept]).toString())
@@ -258,4 +259,14 @@ test('a new clip: a resumable upload into the folder with its name, then the con
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test('a new clip takes over the intention and the delivery; a copy of a copy points to the first delivered file', () => {
+  assert.deepEqual(inherited({ id: 'HAND', properties: { 'sesport.intention': 'Graphics', 'sesport.codec': 'ProRes' } }),
+    { 'sesport.intention': 'Graphics' }, 'not delivered: no copyOf');
+  assert.deepEqual(inherited({ id: 'ORIG', properties: { 'sesport.delivery': 'dlv_1', 'sesport.title': 'T' } }),
+    { 'sesport.delivery': 'dlv_1', 'sesport.title': 'T', 'sesport.copyOf': 'ORIG' });
+  assert.deepEqual(inherited({ id: 'COPY1', properties: { 'sesport.delivery': 'dlv_1', 'sesport.copyOf': 'ORIG' } }),
+    { 'sesport.delivery': 'dlv_1', 'sesport.copyOf': 'ORIG' });
+  assert.deepEqual(inherited({ id: 'X' }), {});
 });

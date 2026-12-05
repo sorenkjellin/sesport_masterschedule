@@ -51,6 +51,20 @@ see is POSTed to its `callbackUrl` (the delivery as GET shows it), signed with t
 callback secret (`X-Sesport-Signature`), retried after 1, 2, 4 … minutes (at most 2 hours apart)
 for 24 hours.
 
+**What our editors did: `review` (phase 4).** When the Action column moves or deletes a delivered
+clip in Video Inbox, the Asset Manager writes a row in its **Delivery Log** tab: time, delivery,
+Drive file, name, Role (*original*, or *copy* for a clip trimmed or converted from it, which carries
+`sesport.copyOf`), Outcome (*accepted* or *rejected*), folder and who (apps/video-assets/src/
+deliveryLog.js). Each sweep reads the log first (src/review.js) and works out each delivery's
+`review`: the original moved to production → `accepted`; else a copy moved → `replaced`; else the
+original deleted → `rejected`. A change is called back like any other, also for a delivery already
+closed. `reviews.json` in the bucket remembers what was applied. A clip deleted in Drive itself, not
+with the Action column, is not in the log: its review stays `pending`.
+
+**In Video Assets** (production), a clip's Intention and its delivery's metadata are columns I–P
+(Intention, Supplier, Title, Sport, League, Rights, Editor, Description), and its probe results the
+note on its name, a line each (apps/video-assets/src/videos.js).
+
 **Keys.** Each supplier has a key. Only its SHA-256 is stored, in the Secret Manager secret
 `ingest-suppliers`, which Cloud Run mounts as a file. A supplier sees only its own deliveries.
 
@@ -174,6 +188,15 @@ In the Internal Cloud project (where video-proxy and media-probe run), below `PR
 
    The secret is in `~/ingest-callback-secret-Sportway.txt`: send it with the key, then delete it.
 
+**Post-deploy checks:** `scripts/check-ingest-api.sh` (run at the end of every deploy) reads the
+live setup: the service, the copy job, the bucket, its upload notices, the Pub/Sub push, the sweep
+schedule and the supplier keys (names only). With `SESPORT_INGEST_KEY` set to a supplier's key, it
+also reads the sports and intentions, which proves the two spreadsheet shares:
+
+```sh
+SESPORT_INGEST_KEY="$(cat ~/ingest-key-Sportway.txt)" scripts/check-ingest-api.sh
+```
+
 **Later, before Sportway uses it:** `ingest.sesport.tv` through a load balancer, with a DNS record
 (docs/ingest-api-plan.md).
 
@@ -186,5 +209,8 @@ In the Internal Cloud project (where video-proxy and media-probe run), below `PR
   shared with `ingest-api@…` (step 3). The upload stays in the bucket for 8 days.
 - **Sports are empty.** The master schedule is not shared with `ingest-api@…`, or the Sheets API
   is off. The service logs "Sports not read from the master schedule".
+- **`review` stays `pending`** although the clip was moved or deleted: was it done with the Action
+  column (the Delivery Log has a row for it)? Moving or deleting in Drive is not seen. The service
+  logs "<id>: review …" when it applies one.
 - **401 for a key that should work.** Is its hash in the latest version of `ingest-suppliers`, and
   has the service been deployed since?

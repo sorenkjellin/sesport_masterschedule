@@ -45,7 +45,8 @@ function deliveryStore(storage, bucket) {
       if (signature(d) !== before && d.internal.callbackUrl && !d.internal.callback) {
         d.internal.callback = { due: t, attempts: 0, since: t };
       }
-      const opening = !d.internal.open && (OPEN_STATUSES.includes(d.status) || !!d.internal.callback);
+      // In the inbox (not left yet), or with a callback waiting: the sweep looks at it.
+      const opening = !d.internal.open && ((OPEN_STATUSES.includes(d.status) && !d.internal.leftInbox) || !!d.internal.callback);
       if (opening) d.internal.open = true;
       try {
         await storage.writeJson(bucket, object(id), d, r.generation);

@@ -203,14 +203,22 @@ function driveFolderDetails_(folder, out) {
 }
 
 /**
- * A delivered file's metadata (DELIVERY_FIELDS) from its details (driveFolderDetails_), a line each
- * ("Title: …"), empty ones left out; '' for a file that was not delivered through the ingest API.
+ * A delivered file's metadata, in DELIVERY_FIELDS' order, from its details (driveFolderDetails_);
+ * all '' for a file that was not delivered through the ingest API. Video Assets' columns I-P.
+ */
+function deliveryCells_(details) {
+  const p = (details && details.properties) || {};
+  if (!p['sesport.delivery']) return DELIVERY_FIELDS.map(function () { return ''; });
+  return [p['sesport.supplier'] || '', p['sesport.title'] || '', p['sesport.sport'] || '', p['sesport.league'] || '',
+    rightsText_(p), p['sesport.editor'] || '', details.description || ''];
+}
+
+/**
+ * A delivered file's metadata (DELIVERY_FIELDS) a line each ("Title: …"), empty ones left out; ''
+ * for a file that was not delivered through the ingest API. The note on its name in Video Inbox.
  */
 function deliveryNote_(details) {
-  const p = (details && details.properties) || {};
-  if (!p['sesport.delivery']) return '';
-  const values = [p['sesport.supplier'], p['sesport.title'], p['sesport.sport'], p['sesport.league'], rightsText_(p),
-    p['sesport.editor'], details.description];
+  const values = deliveryCells_(details);
   return DELIVERY_FIELDS.map(function (h, i) { return values[i] ? `${h}: ${values[i]}` : ''; })
     .filter(Boolean).join('\n');
 }

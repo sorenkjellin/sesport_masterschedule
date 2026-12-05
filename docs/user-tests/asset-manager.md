@@ -64,6 +64,11 @@ Each clip is validated against the profile of its Intention (column D) only (sin
 
 ## The Action column
 
+- [ ] **91. The Delivery Log.** Move or delete a clip delivered through the ingest API. *Expect:* a
+      row in the Delivery Log tab: the time, the delivery's id, the file, its name, original (or
+      copy, for a trimmed or converted one), accepted or rejected, the folder, and you. A clip
+      uploaded by hand gets no row.
+
 - [ ] **16. Move an approved video.** *Expect:* "Moving …" at once; the row goes; the clip shows
       in Video Assets with a black Path and its duration; its values are stored on the file.
 - [ ] **17. Delete a failed clip.** *Expect:* the row goes; the file is in the shared drive's
@@ -78,6 +83,11 @@ Each clip is validated against the profile of its Intention (column D) only (sin
       rebuild.
 
 ## Stored values and analysis
+
+- [ ] **92. Video Assets' new columns.** Video → Lista videor i Google Drive. *Expect:* Size and
+      Duration as before; Intention, Supplier, Title, Sport, League, Rights, Editor and Description in
+      I–P (empty for clips uploaded by hand, Intention filled in for those moved since 2026-12-05); a
+      note on each probed clip's name with Duration, Frame rate, Width … and Probed, a line each.
 
 - [ ] **22. A clip put straight into a production folder,** then Video → Lista videor. *Expect:*
       its Path dark grey.

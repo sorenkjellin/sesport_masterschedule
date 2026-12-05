@@ -62,4 +62,6 @@ gcloud run jobs deploy "$COPY_JOB" \
 url="$(gcloud run services describe "$SERVICE" --project "$GCP_PROJECT" --region "$REGION" --format 'value(status.url)')"
 echo
 echo "Deployed: $url"
+echo "Checking the live setup (scripts/check-ingest-api.sh; with SESPORT_INGEST_KEY set it also checks the shares)..."
+"$root/scripts/check-ingest-api.sh" || echo "Some checks failed: see above." >&2
 echo "Try it: SESPORT_INGEST_API=$url SESPORT_INGEST_KEY=<the key> node tools/ingest-client/upload.js"

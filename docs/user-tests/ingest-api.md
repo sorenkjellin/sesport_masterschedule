@@ -61,3 +61,17 @@ Action column.
 - [ ] **14. `GET /v1/intentions`.** `curl -s -H "Authorization: Bearer $KEY" $API/v1/intentions`.
       *Expect:* the Video Profiles' names; a profile added in the sheet appears within 5 minutes.
 
+
+## Phase 4: what our editors did (review)
+
+- [ ] **15. Moved to production.** Deliver a clip that its intention approves; move it to a Video
+      subfolder with the Action column. *Expect:* the Delivery Log has a row (original, accepted,
+      the folder, you); within a couple of minutes `status` shows `review: accepted`, and a callback
+      says so.
+- [ ] **16. Deleted.** Deliver a clip and delete it with the Action column. *Expect:* a row
+      (original, rejected); `review: rejected`.
+- [ ] **17. Replaced.** Deliver a clip, trim it (Spara), delete the original, and move the trimmed
+      clip to production. *Expect:* two rows (original rejected, copy accepted); `review` goes
+      `rejected`, then `replaced`.
+- [ ] **18. The post-deploy checks.** `SESPORT_INGEST_KEY="$(cat ~/ingest-key-Sportway.txt)"
+      scripts/check-ingest-api.sh`. *Expect:* every line PASS.

@@ -8,7 +8,7 @@ const { load, scriptsIn, plain, FakeSheet, fakeSpreadsheet, fakeFolder, fakeFile
 const FILES = ['lib/lib.js', ...scriptsIn('apps/video-assets/src')];
 
 const VIDEO_HEADERS = ['Drive file ID', 'Name', 'Drive modified', 'Size', 'Path', 'Duration',
-  'Action', 'Recipient status'];
+  'Action', 'Recipient status', 'Intention', 'Supplier', 'Title', 'Sport', 'League', 'Rights', 'Editor', 'Description'];
 
 test('lib.js and all app files load together without clashing names', () => {
   const gas = load(FILES);
@@ -1361,6 +1361,25 @@ test('choosing an intention stores it on the file and validates at once; a rebui
   assert.deepEqual(p.dropdown('Video Inbox', 'v1'), ['Delete']);
 });
 
+test('the Delivery Log: a delivered clip moved is accepted, deleted is rejected; a copy says so; hand uploads are not logged', () => {
+  const p = actionProject({ video: [
+    { id: 'v1', name: 'orig.mov', mimeType: 'video/quicktime', created: LONG_AGO, properties: DELIVERED },
+    { id: 'v2', name: 'orig-TRIM.mov', mimeType: 'video/quicktime', created: LONG_AGO,
+      properties: Object.assign({ 'sesport.copyOf': 'v1' }, DELIVERED) },
+    { id: 'v3', name: 'hand.mov', mimeType: 'video/quicktime', created: LONG_AGO },
+  ], results: { v1: {}, v2: {}, v3: {} } });
+  p.choose('Video Inbox', 'v2', 'Delete');
+  p.choose('Video Inbox', 'v1', 'Editorial');
+  p.choose('Video Inbox', 'v3', 'Delete');
+  const log = plain(p.ss.getSheetByName('Delivery Log').data);
+  assert.deepEqual(log[0], ['Time', 'Delivery', 'Drive file ID', 'Name', 'Role', 'Outcome', 'Folder', 'By']);
+  assert.deepEqual(log.slice(1).map((r) => r.slice(1)), [
+    ['dlv_0123456789abcdef', 'v2', 'orig-TRIM.mov', 'copy', 'rejected', '', 'user@example.com'],
+    ['dlv_0123456789abcdef', 'v1', 'orig.mov', 'original', 'accepted', 'Editorial', 'user@example.com'],
+  ], 'hand.mov is not in the log');
+  assert.match(log[1][0], /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/);
+});
+
 test('installEditTrigger installs handleEdit for the spreadsheet, once', () => {
   const p = actionProject();
   p.gas.installEditTrigger();
@@ -1435,6 +1454,27 @@ test('Video Assets reads the stored results with one Drive request per folder, a
   assert.equal(drive.lists - before, 4, 'Video and its three subfolders: one request each');
   const rows = plain(p.ss.getSheetByName('Video Assets').data.slice(1));
   assert.deepEqual(rows.map((r) => [r[1], r[5]]), [['drive.mov', 2 / 86400], ['stored.mov', 95 / 86400]]);
+});
+
+test('Video Assets: Intention and the delivery\'s metadata in I-P; the probe results in the note on the name; Size and Duration stay', () => {
+  const p = actionProject();
+  const editorial = p.sub('PRODVIDEO', 'Editorial');
+  editorial.files.push(fakeFile({ id: 'vd', name: 'delivered.mp4', mimeType: 'video/mp4', size: 4096, description: 'Hela matchen.',
+    properties: Object.assign({ 'sesport.intention': 'Editorial stories', 'sesport.duration': '95', 'sesport.frameRate': '50',
+      'sesport.codec': 'H.264 Main', 'sesport.probed': '2026-12-05 15:00' }, DELIVERED) }, editorial));
+  editorial.files.push(fakeFile({ id: 'vh', name: 'hand.mov', mimeType: 'video/quicktime', properties: { 'sesport.intention': 'Graphics' } }, editorial));
+  p.gas.listDriveVideos();
+  const sheet = p.ss.getSheetByName('Video Assets');
+  const rows = plain(sheet.data);
+  assert.deepEqual(rows[0], VIDEO_HEADERS);
+  assert.deepEqual(rows.slice(1).map((r) => [r[1], r[5], ...r.slice(8)]), [
+    ['delivered.mp4', 95 / 86400, 'Editorial stories', 'Sportway', 'Morgondagens Stjärnor 2026', 'Fotboll', 'Fotbollsettan',
+      'SE, NO · linear, streaming · 2026-12-05 – 2027-05-31', 'Emil Persson', 'Hela matchen.'],
+    ['hand.mov', 2 / 86400, 'Graphics', '', '', '', '', '', '', ''],
+  ]);
+  assert.equal(rows[1][3], '4096', 'Size stays');
+  assert.equal(sheet.notes.get('1,1'), 'Duration: 0:01:35\nFrame rate: 50\nCodec: H.264 Main\nProbed: 2026-12-05 15:00');
+  assert.equal(sheet.notes.get('2,1') || '', '', 'not probed: no note');
 });
 
 test('a move whose results cannot be stored does not happen; the choice is undone', () => {

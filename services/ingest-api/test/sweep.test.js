@@ -14,6 +14,7 @@ const { deliveryService } = require('../src/server');
 const { copyDelivery } = require('../src/copy');
 const { verdictsFromGrid } = require('../src/verdict');
 const { signBody, backoffMs } = require('../src/sweep');
+const { reviewsFromLog } = require('../src/review');
 const { loadSuppliers, sha256 } = require('../src/suppliers');
 const client = require('../../../tools/ingest-client/src/client');
 
@@ -201,4 +202,55 @@ test('the sweep only answers our scheduler', async (t) => {
 
 test('backoff: 1, 2, 4 … minutes, at most 2 hours', () => {
   assert.deepEqual([1, 2, 3, 8, 20].map((n) => backoffMs(n) / 60000), [1, 2, 4, 120, 120]);
+});
+
+// --- Phase 4: review, from the Asset Manager's Delivery Log ------------------------------------------
+
+const LOG_HEADERS = ['Time', 'Delivery', 'Drive file ID', 'Name', 'Role', 'Outcome', 'Folder', 'By'];
+const logRow = (time, id, role, outcome) => [time, id, 'F', 'clip.mp4', role, outcome, outcome === 'accepted' ? 'Editorial' : '', 'a@b'];
+
+test('review from the log: the original taken in, else a copy, else the original deleted; order does not matter', () => {
+  const A = 'dlv_000000000000000a';
+  const B = 'dlv_000000000000000b';
+  const C = 'dlv_000000000000000c';
+  const D = 'dlv_000000000000000d';
+  const r = reviewsFromLog([LOG_HEADERS,
+    logRow('2026-12-05T10:05:00Z', A, 'copy', 'accepted'),
+    logRow('2026-12-05T10:01:00Z', A, 'original', 'accepted'), // the original wins over a copy
+    logRow('2026-12-05T10:00:00Z', B, 'original', 'rejected'),
+    logRow('2026-12-05T11:00:00Z', B, 'copy', 'accepted'), // taken in after the original was deleted
+    logRow('2026-12-05T10:00:00Z', C, 'original', 'rejected'),
+    logRow('2026-12-05T10:00:00Z', D, 'copy', 'rejected'), // only a copy deleted: nothing decided
+    logRow('2026-12-05T10:00:00Z', 'not-a-delivery', 'original', 'accepted'),
+  ]);
+  assert.deepEqual(Object.fromEntries(r), {
+    [A]: { state: 'accepted', updated: '2026-12-05T10:01:00Z' },
+    [B]: { state: 'replaced', updated: '2026-12-05T11:00:00Z' },
+    [C]: { state: 'rejected', updated: '2026-12-05T10:00:00Z' },
+  });
+  assert.equal(reviewsFromLog([]).size, 0);
+});
+
+test('the sweep applies the log\'s review once, and it is called back, also after the delivery was closed', async (t) => {
+  const { g, store, sweep, deliver, calls, advance } = await setup(t);
+  const { id, fileId } = await deliver('SW-6', { callbackUrl: 'https://supplier.example/hook' });
+  g.inboxGrid = grid(row(Object.assign({ 'Drive file ID': fileId }, PROBED), { Name: 'Approved for: Editorial stories' }));
+  await sweep();
+  g.inboxGrid = grid(); // moved out of the inbox
+  const left = await sweep();
+  assert.equal(left.reviewed, 0, 'no Delivery Log tab yet: nothing, and no error');
+  assert.equal(g.objects.has(`b/open/${id}`), false, 'closed');
+  const before = calls.length;
+
+  g.logRows = [LOG_HEADERS, logRow('2026-12-05T12:00:00Z', id, 'original', 'accepted')];
+  advance(60000);
+  const r = await sweep();
+  assert.equal(r.reviewed, 1);
+  const d = await store.get(id);
+  assert.deepEqual(d.review, { state: 'accepted', updated: '2026-12-05T12:00:00Z' });
+  assert.equal(calls.length, before + 1, 'called back');
+  assert.deepEqual(JSON.parse(calls.at(-1).body).review, { state: 'accepted', updated: '2026-12-05T12:00:00Z' });
+  assert.equal(g.objects.has(`b/open/${id}`), false, 'closed again once called back');
+  assert.equal((await sweep()).reviewed, 0, 'applied once');
+  assert.equal(calls.length, before + 1);
 });

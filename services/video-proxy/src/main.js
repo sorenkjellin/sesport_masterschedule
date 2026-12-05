@@ -88,13 +88,17 @@ function throttled(write) {
 // What a new clip takes over from the one it was made from (Drive properties): its intention, and
 // what a supplier delivered it with through the ingest API (services/ingest-api/src/copy.js), so
 // the Asset Manager validates it for the same purpose and shows the same metadata. Not its probe
-// results: the new clip gets its own.
+// results: the new clip gets its own. A copy of a delivered clip also says which delivered file it
+// was made from (sesport.copyOf: the first one, for a copy of a copy), so the delivery's review can
+// tell the original from its copies (the Asset Manager's Delivery Log).
 const INHERITED = ['sesport.intention', 'sesport.delivery', 'sesport.supplier', 'sesport.externalId', 'sesport.title',
   'sesport.sport', 'sesport.league', 'sesport.editor', 'sesport.territories', 'sesport.platforms', 'sesport.rightsFrom',
-  'sesport.rightsTo'];
-function inherited(properties) {
+  'sesport.rightsTo', 'sesport.copyOf'];
+function inherited(file) {
+  const properties = file.properties || {};
   const out = {};
-  for (const k of INHERITED) if (properties && properties[k]) out[k] = properties[k];
+  for (const k of INHERITED) if (properties[k]) out[k] = properties[k];
+  if (out['sesport.delivery'] && !out['sesport.copyOf']) out['sesport.copyOf'] = file.id;
   return out;
 }
 
@@ -216,7 +220,7 @@ async function trim({ fileId, bucket, object, inFrame, outFrame, trimmed = true,
       parent, name, body: blob, size: blob.size, contentType: CONTENT_TYPES[format],
       description: madeDescription(file,
         `${file.name}, ${what}, av ${requestedBy || 'okänd'} ${now().toISOString().slice(0, 16).replace('T', ' ')} UTC.`),
-      properties: inherited(file.properties),
+      properties: inherited(file),
     });
     console.log(`Saved "${name}" (${created.id}) next to "${file.name}"`);
     // The new clip's proxy, from the local file: it is ready to open when it reaches Video Inbox.
@@ -287,4 +291,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { run, trim, main, proxyObject, madeName, readyWriter, READY, READY_HEADER };
+module.exports = { run, trim, main, proxyObject, madeName, inherited, readyWriter, READY, READY_HEADER };
