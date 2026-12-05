@@ -55,8 +55,8 @@ test('the verdict is read as Video Inbox shows it', () => {
 });
 
 async function setup(t, { callbackSecret = SECRET, answer = () => 200 } = {}) {
-  let now = Date.parse('2026-12-05T10:00:00Z');
-  const clock = () => new Date(now);
+  let offset = 0; // the copy step stamps deliveries with the real clock: run with it, moved on by advance()
+  const clock = () => new Date(Date.now() + offset);
   let store;
   let api;
   const copies = [];
@@ -94,7 +94,7 @@ async function setup(t, { callbackSecret = SECRET, answer = () => 200 } = {}) {
     }
     throw new Error('not in the inbox');
   }
-  return { g, store, sportway, sweep, deliver, calls, advance: (ms) => { now += ms; }, clock, url };
+  return { g, store, sportway, sweep, deliver, calls, advance: (ms) => { offset += ms; }, clock, url };
 }
 
 test('the sweep moves a delivery to checked, follows a changed verdict, and closes it when the clip leaves the inbox', async (t) => {
