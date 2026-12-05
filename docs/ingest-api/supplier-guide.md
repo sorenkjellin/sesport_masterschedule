@@ -44,7 +44,7 @@ curl -s -H "Authorization: Bearer $KEY" $API/v1/intentions
 
 ```json
 { "sports": [ { "name": "Fotboll", "leagues": ["Fotbollsettan", "Elitettan"] } ] }
-{ "intentions": ["Graphics with alpha", "Bumpers, Promos, Commercials", "Editorial stories"] }
+{ "intentions": ["Graphics with alpha", "Titles, Bumpers, Promos, Commercials", "Editorial stories"] }
 ```
 
 Then announce each clip:
@@ -236,7 +236,7 @@ profile list looks as follows:
 | Profile name | Max duration | Frame rate | Width | Height | Codec | Min Mbit | Max Mbit | Scan | Bit depth | Alpha | Audio |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Graphics with alpha | 0:00:30 | 50 | 1920 | 1080 | ProRes 4444 | 450 | 700 | Progressive | 8/10/12 | Yes | none / stereo (2ch) |
-| Bumpers, Promos, Commercials | 0:01:30 | 50 | 1920 | 1080 | ProRes 422 | 70 | 260 | Progressive | 8/10 | No | none / stereo (2ch) |
+| Titles, Bumpers, Promos, Commercials | 0:01:30 | 50 | 1920 | 1080 | ProRes 422 | 70 | 260 | Progressive | 8/10 | No | none / stereo (2ch) |
 | Editorial stories | 2:00:00 | 50 | 1920 | 1080 | H.264\*/H.265\* | 12 | 40 | Progressive | 8/10 | No | stereo (2ch) |
 
 ## Callbacks

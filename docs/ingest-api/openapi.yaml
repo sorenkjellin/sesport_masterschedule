@@ -71,7 +71,7 @@ paths:
                   intentions:
                     type: array
                     items: { type: string }
-                    example: [Graphics with alpha, 'Bumpers, Promos, Commercials', Editorial stories]
+                    example: [Graphics with alpha, 'Titles, Bumpers, Promos, Commercials', Editorial stories]
         '401': { $ref: '#/components/responses/Unauthorized' }
 
   /v1/deliveries:

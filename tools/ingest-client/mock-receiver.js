@@ -26,7 +26,7 @@ const SPORTS = [
   { name: 'Handboll', leagues: ['Handbollsligan', 'SHE'] },
   { name: 'Trav', leagues: ['Elitloppet', 'V75'] },
 ];
-const INTENTIONS = ['Graphics with alpha', 'Bumpers, Promos, Commercials', 'Editorial stories'];
+const INTENTIONS = ['Graphics with alpha', 'Titles, Bumpers, Promos, Commercials', 'Editorial stories'];
 const LIMIT = 15 * 1024 ** 3;
 const TYPES = ['.mp4', '.mov'];
 
