@@ -85,6 +85,28 @@ function throttled(write) {
   };
 }
 
+// What a new clip takes over from the one it was made from (Drive properties): its intention, and
+// what a supplier delivered it with through the ingest API (services/ingest-api/src/copy.js), so
+// the Asset Manager validates it for the same purpose and shows the same metadata. Not its probe
+// results: the new clip gets its own.
+const INHERITED = ['sesport.intention', 'sesport.delivery', 'sesport.supplier', 'sesport.externalId', 'sesport.title',
+  'sesport.sport', 'sesport.league', 'sesport.editor', 'sesport.territories', 'sesport.platforms', 'sesport.rightsFrom',
+  'sesport.rightsTo'];
+function inherited(properties) {
+  const out = {};
+  for (const k of INHERITED) if (properties && properties[k]) out[k] = properties[k];
+  return out;
+}
+
+/**
+ * The new clip's Drive description: what was done to it, after the original's own description when
+ * it was delivered through the ingest API (there it is the supplier's description of the content).
+ */
+function madeDescription(file, done) {
+  const supplied = file.properties && file.properties['sesport.delivery'] ? String(file.description || '').trim() : '';
+  return supplied ? `${supplied}\n\n${done}` : done;
+}
+
 /**
  * Makes the proxy of fileId and writes it and its status to bucket/object.
  * deps: api (googleApi()), relay (driveRelay), make (makeProxy), now, tmpDir, fontFile, source.
@@ -152,7 +174,7 @@ async function trim({ fileId, bucket, object, inFrame, outFrame, trimmed = true,
   let output;
   try {
     await status({ state: 'working', action, step: 'trim', percent: 0 });
-    const file = await api.getFile(fileId, 'id,name,mimeType,md5Checksum,parents');
+    const file = await api.getFile(fileId, 'id,name,mimeType,md5Checksum,parents,properties,description');
     if (file.md5Checksum !== expectedMd5) {
       throw new Refusal('Klippet har ändrats sedan fönstret öppnades. Stäng och öppna det igen.');
     }
@@ -192,7 +214,9 @@ async function trim({ fileId, bucket, object, inFrame, outFrame, trimmed = true,
     const blob = await fs.openAsBlob(output);
     const created = await api.createFile({
       parent, name, body: blob, size: blob.size, contentType: CONTENT_TYPES[format],
-      description: `${file.name}, ${what}, av ${requestedBy || 'okänd'} ${now().toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
+      description: madeDescription(file,
+        `${file.name}, ${what}, av ${requestedBy || 'okänd'} ${now().toISOString().slice(0, 16).replace('T', ' ')} UTC.`),
+      properties: inherited(file.properties),
     });
     console.log(`Saved "${name}" (${created.id}) next to "${file.name}"`);
     // The new clip's proxy, from the local file: it is ready to open when it reaches Video Inbox.

@@ -36,9 +36,9 @@ const VIDEO = { id: 'vid1', name: 'Mål.mov', mimeType: 'video/quicktime' };
 const MXF = { id: 'mxf1', name: 'a.mxf', mimeType: 'application/mxf' };
 const TEXT = { id: 'txt1', name: 'notes.txt', mimeType: 'text/plain' };
 
-function project({ sheetName = 'Video Inbox', rows = [['vid1', 'Mål.mov'], ['txt1', 'notes.txt'], ['gone', 'gone.mov'], ['', '']], props = PROPS,
+function project({ sheetName = 'Video Inbox', rows = [['vid1', 'Mål.mov', 'Graphics'], ['txt1', 'notes.txt'], ['gone', 'gone.mov'], ['', '']], props = PROPS,
   fetch, files = {}, runCode = 200, extraSheets = [] } = {}) {
-  const sheet = new FakeSheet(sheetName, [['Drive file ID', 'Name'], ...rows]);
+  const sheet = new FakeSheet(sheetName, [['Drive file ID', 'Name', 'Intention'], ...rows]);
   const ss = fakeSpreadsheet([sheet, ...extraSheets]);
   const alerts = [];
   const dialogs = [];
@@ -106,7 +106,7 @@ test('outside Video Inbox (Video Assets too), or on a row that is no clip, the m
 
 test('a clip in Video Inbox opens the player with its ID and name', () => {
   {
-    const { gas, sheet, alerts, dialogs } = project();
+    const { gas, sheet, alerts, dialogs } = project({ extraSheets: [new FakeSheet('Video Profiles', [['Profile', 'Codec'], ['Graphics', '']])] });
     sheet.getActiveRange = () => sheet.getRange(2, 3); // any cell on the row
     gas.showSelectedVideo();
     assert.deepEqual(alerts, []);
@@ -115,6 +115,22 @@ test('a clip in Video Inbox opens the player with its ID and name', () => {
     assert.equal(dialogs[0].html.template.name, 'playerDialog');
     assert.deepEqual(JSON.parse(dialogs[0].html.template.data), { id: 'vid1', name: 'Mål.mov' });
   }
+});
+
+test('a clip without an Intention that is a profile does not open: it says so', () => {
+  const profiles = () => new FakeSheet('Video Profiles', [['Profile', 'Codec'], ['Graphics', 'ProRes*']]);
+  for (const intention of ['', 'Highlights']) {
+    const { gas, sheet, alerts, dialogs } = project({ rows: [['vid1', 'Mål.mov', intention]], extraSheets: [profiles()] });
+    sheet.getActiveRange = () => sheet.getRange(2, 1);
+    gas.showSelectedVideo();
+    assert.deepEqual(alerts, [{ title: 'Visa video', text: 'Du kan inte ändra ett klipp som inte har en Intention' }]);
+    assert.equal(dialogs.length, 0);
+  }
+  const ok = project({ rows: [['vid1', 'Mål.mov', 'graphics']], extraSheets: [profiles()] });
+  ok.sheet.getActiveRange = () => ok.sheet.getRange(2, 1);
+  ok.gas.showSelectedVideo();
+  assert.equal(ok.dialogs.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(ok.updates)), [{ id: 'vid1', properties: { 'sesport.intention': 'Graphics' } }], 'the file gets the row\'s intention, as the profile is spelled');
 });
 
 // --- The proxy's state ------------------------------------------------------------------------
@@ -355,7 +371,9 @@ function converting({ profiles, name = 'phone.mp4', props = PHONE, fetch = statu
     new FakeSheet('Video Profiles', [headers, ...profiles])],
   files: { vid1: { id: 'vid1', name, mimeType: 'video/mp4', md5Checksum: MD5, size: String(128e6), properties: props } } });
 }
-const optionsOf = (gas) => Object.fromEntries(JSON.parse(JSON.stringify(gas.conversionOptions('vid1').options)).map((o) => [o.key, o]));
+// Every profile's plan (conversionOptions_), whatever the clip's intention.
+const optionsOf = (gas) => Object.fromEntries(JSON.parse(JSON.stringify(gas.conversionOptions_(gas.Drive.Files.get('vid1')).options))
+  .map((o) => [o.key, o]));
 
 test('converting: a target per profile, from the clip and the profile\'s rules', () => {
   const { gas } = converting({ profiles: [
@@ -400,39 +418,56 @@ test('converting: too little to work with is refused or warned about; silence an
 
 test('converting: an MXF can become a .mov as it is, also unprobed; and is never written as MXF', () => {
   const { gas } = converting({ profiles: [], name: 'clip.mxf', props: {} });
-  const r = JSON.parse(JSON.stringify(gas.conversionOptions('vid1')));
+  const r = JSON.parse(JSON.stringify(gas.conversionPlan('vid1')));
   assert.equal(r.probed, false);
-  assert.deepEqual(r.options.map((o) => [o.key, o.ok, o.target.video, o.target.container]), [['.mov', true, 'copy', 'mov']]);
+  assert.deepEqual([r.plan.key, r.plan.ok, r.plan.target.video, r.plan.target.container], ['.mov', true, 'copy', 'mov']);
   const prores = optionsOf(converting({ profiles: [['P', 'ProRes 422 HQ', '', '', '', '', '', '8 × mono (8 ch)', '', '']], name: 'clip.mxf',
     props: Object.assign({}, PHONE, { 'sesport.codec': 'ProRes 422 HQ', 'sesport.mbit': '180', 'sesport.bitDepth': '10' }) }).gas);
   assert.equal(prores.P.target.video, 'copy', 'only the audio changes: the picture is copied');
   assert.equal(prores.P.target.container, 'mov');
 });
 
+const withIntention = (intention, props = PHONE) => Object.assign({ 'sesport.intention': intention }, props);
+
+test('Transkodera och Spara converts to the clip\'s intention only: nothing to choose', () => {
+  const profiles = [['Playout', 'ProRes 422*', 25, '', '', '', '', '', '', ''], ['Fifty', '', 50, '', '', '', '', '', '', ''],
+    ['As it is', 'H.264*', '', '', '', '', '', '', '', '']];
+  const plan = (props) => JSON.parse(JSON.stringify(converting({ profiles, props }).gas.conversionPlan('vid1')));
+  const playout = plan(withIntention('playout'));
+  assert.deepEqual([playout.intention, playout.plan.key, playout.plan.label], ['Playout', 'Playout', 'ProRes 422 HQ, .mov'], 'as the profile is spelled');
+  assert.deepEqual(plan(withIntention('As it is')), { probed: true, intention: 'As it is', plan: null, reason: 'Klippet godkänns redan.' });
+  assert.deepEqual(plan(PHONE), { probed: true, intention: '', plan: null, reason: 'Du kan inte ändra ett klipp som inte har en Intention' });
+  assert.equal(plan(withIntention('Highlights')).reason, 'Du kan inte ändra ett klipp som inte har en Intention');
+  const mxf = converting({ profiles, name: 'clip.mxf', props: withIntention('As it is') }).gas.conversionPlan('vid1');
+  assert.deepEqual([mxf.plan.key, mxf.plan.target.container], ['As it is', 'mov'], 'an MXF is never kept as MXF: always something to do');
+});
+
 test('Konvertera starts the job in trim mode with the target, worked out again here', () => {
   const { gas, started } = converting({ profiles: [['Playout', 'ProRes 422*', 25, '', '', '', '', '', '', ''],
-    ['Fifty', '', 50, '', '', '', '', '', '', '']] });
+    ['Fifty', '', 50, '', '', '', '', '', '', '']], props: withIntention('Playout') });
   const r = gas.saveConversion('vid1', 'Playout', 0, 1499, MD5);
   const env = envOf(started[0]);
   assert.equal(env.MODE, 'trim');
   assert.equal(env.RUN_ID, r.run);
   assert.deepEqual([env.IN_FRAME, env.OUT_FRAME, env.TRIMMED], ['0', '1499', '0'], 'the whole clip: not trimmed');
-  const cut = converting({ profiles: [['Playout', 'ProRes 422*', 25, '', '', '', '', '', '', '']] });
+  const cut = converting({ profiles: [['Playout', 'ProRes 422*', 25, '', '', '', '', '', '', '']], props: withIntention('Playout') });
   cut.gas.saveConversion('vid1', 'Playout', 10, 1499, MD5);
   assert.equal(envOf(cut.started[0]).TRIMMED, '1', 'with an in point: trimmed too');
   assert.equal(JSON.parse(env.TARGET).label, 'ProRes 422 HQ, .mov');
-  const interlaced = Object.assign({}, PHONE, { 'sesport.scan': 'Interlaced TFF' });
+  const interlaced = withIntention('Fifty', Object.assign({}, PHONE, { 'sesport.scan': 'Interlaced TFF' }));
   const again = converting({ profiles: [['Fifty', '', 50, '', '', '', '', '', '', '']], props: interlaced });
   assert.throws(() => again.gas.saveConversion('vid1', 'Fifty', 0, 1499, MD5), /sammanflätade klipp/);
-  assert.throws(() => again.gas.saveConversion('vid1', 'Nope', 0, 1499, MD5), /ingen profil "Nope"/);
+  const changed = converting({ profiles: [['Fifty', '', 50, '', '', '', '', '', '', ''], ['Nope', '', 25, '', '', '', '', '', '', '']],
+    props: withIntention('Fifty') });
+  assert.throws(() => changed.gas.saveConversion('vid1', 'Nope', 0, 1499, MD5), /Klippets Intention är nu Fifty/, 'changed since the window opened');
   assert.equal(again.started.length, 0);
-  const fifty = converting({ profiles: [['Fifty', '', 50, '', '', '', '', '', '', '']] });
+  const fifty = converting({ profiles: [['Fifty', '', 50, '', '', '', '', '', '', '']], props: withIntention('Fifty') });
   fifty.gas.saveConversion('vid1', 'Fifty', 0, 1499, MD5);
   assert.equal(JSON.parse(envOf(fifty.started[0]).TARGET).fps, '50', 'the new frame rate goes to the job');
 });
 
 test('Konvertera refuses a result too big for the job, and says to trim', () => {
-  const long = Object.assign({}, PHONE, { 'sesport.duration': '3600' });
+  const long = withIntention('Playout', Object.assign({}, PHONE, { 'sesport.duration': '3600' }));
   const { gas, started } = converting({ profiles: [['Playout', 'ProRes 422 HQ', 25, '', '', '', '', '', '', '']], props: long });
   assert.throws(() => gas.saveConversion('vid1', 'Playout', 0, 1499, MD5), /ungefär \d+ GB, och här går det upp till 24 GB/);
   assert.equal(started.length, 0);

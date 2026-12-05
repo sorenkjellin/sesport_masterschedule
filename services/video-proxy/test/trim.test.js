@@ -107,12 +107,12 @@ function fakeApi(files, dir, taken = []) {
       while (taken.includes(n === 1 ? name : `${m[1]}-${n}${m[2] || ''}`)) n++;
       return n === 1 ? name : `${m[1]}-${n}${m[2] || ''}`;
     },
-    createFile: async ({ parent, name, body, size, contentType, description }) => {
+    createFile: async ({ parent, name, body, size, contentType, description, properties }) => {
       const kept = path.join(dir, `uploaded-${uploads.length}${path.extname(name)}`);
       fs.writeFileSync(kept, Buffer.from(await new Response(body).arrayBuffer()));
       assert.equal(fs.statSync(kept).size, size, 'the size given is the size sent');
       const id = 'NEW' + (uploads.length + 1);
-      uploads.push({ id, parent, name, kept, contentType, description });
+      uploads.push({ id, parent, name, kept, contentType, description, properties });
       return { id, name, md5Checksum: 'new-md5-' + uploads.length };
     },
   };
@@ -130,7 +130,9 @@ test('end to end: a ProRes clip is trimmed into a new clip of exactly its frames
     '-timecode', '10:00:00:00', original]);
   const before = fs.readFileSync(original);
   const drive = await fakeDrive(original);
-  const files = { F: { id: 'F', name: 'Mål.mov', mimeType: 'video/quicktime', md5Checksum: 'm1', parents: ['INBOX'] } };
+  const files = { F: { id: 'F', name: 'Mål.mov', mimeType: 'video/quicktime', md5Checksum: 'm1', parents: ['INBOX'],
+    description: 'Hela matchen.', properties: { 'sesport.intention': 'Editorial stories', 'sesport.duration': '4', 'sesport.delivery': 'dlv_1',
+      'sesport.supplier': 'Sportway', 'sesport.title': 'Morgondagens Stjärnor', 'sesport.rightsTo': '2027-05-31' } } };
   const api = fakeApi(files, dir, ['Mål-TRIM.mov']);
   try {
     const done = await trim({ fileId: 'F', bucket: 'b', object: 'trims/F', inFrame: 20, outFrame: 69, expectedMd5: 'm1', requestedBy: 'a@b' },
@@ -141,7 +143,10 @@ test('end to end: a ProRes clip is trimmed into a new clip of exactly its frames
     assert.equal(up.parent, 'INBOX', 'next to the original');
     assert.equal(up.name, 'Mål-TRIM-2.mov', 'the folder had Mål-TRIM.mov already');
     assert.equal(up.contentType, 'video/quicktime');
-    assert.equal(up.description, 'Mål.mov, trimmad till bild 20–69, av a@b 2026-11-30 12:00 UTC.');
+    assert.equal(up.description, 'Hela matchen.\n\nMål.mov, trimmad till bild 20–69, av a@b 2026-11-30 12:00 UTC.',
+      'the supplier\'s description, then what was done');
+    assert.deepEqual(up.properties, { 'sesport.intention': 'Editorial stories', 'sesport.delivery': 'dlv_1', 'sesport.supplier': 'Sportway',
+      'sesport.title': 'Morgondagens Stjärnor', 'sesport.rightsTo': '2027-05-31' }, 'its intention and delivery, not its probe results');
     assert.deepEqual(frameHashes(up.kept), frameHashes(original).slice(20, 70), 'exactly frames 20–69, unchanged');
     assert.ok(fs.readFileSync(original).equals(before), 'the original is as it was');
     const tc = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', up.kept]).toString())
@@ -238,14 +243,15 @@ test('a new clip: a resumable upload into the folder with its name, then the con
     assert.equal(await api.freeName('P', "a'b-TRIM.mov"), "a'b-TRIM-2.mov", 'the first name is taken');
     assert.match(seen[0].url, /^\/drive\/v3\/files\?supportsAllDrives=true/, 'the list, not files/');
     const r = await api.createFile({ parent: 'P', name: 'a.mov', body: new Blob(['hello world']), size: 11, contentType: 'video/quicktime',
-      description: 'd' });
+      description: 'd', properties: { 'sesport.intention': 'Graphics' } });
     assert.deepEqual(r, { id: 'N', name: 'a.mov', md5Checksum: 'abc' });
     const [start, put] = seen.slice(2);
     assert.equal(start.method, 'POST');
     assert.match(start.url, /^\/upload\/drive\/v3\/files\?uploadType=resumable&supportsAllDrives=true&fields=/);
     assert.equal(start.headers.authorization, 'Bearer tok');
     assert.equal(start.headers['x-upload-content-length'], '11');
-    assert.deepEqual(JSON.parse(start.body), { name: 'a.mov', parents: ['P'], mimeType: 'video/quicktime', description: 'd' });
+    assert.deepEqual(JSON.parse(start.body), { name: 'a.mov', parents: ['P'], mimeType: 'video/quicktime', description: 'd',
+      properties: { 'sesport.intention': 'Graphics' } });
     assert.equal(put.method, 'PUT');
     assert.equal(put.headers['content-length'], '11');
     assert.equal(put.body.toString(), 'hello world');

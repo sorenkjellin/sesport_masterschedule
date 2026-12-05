@@ -248,7 +248,10 @@ depends on Video Inbox's headers and notes.)
    - Callbacks with signatures and retries.
 4. **Into production.**
    - `review` from the Action column, including `replaced` for trimmed and converted clips. A
-     trimmed or converted clip takes over the original's metadata.
+     trimmed or converted clip takes over the original's metadata (done 2026-12-05: the
+     video-proxy job copies the intention, the `sesport.*` delivery properties, `sesport.delivery`
+     included, and the supplier's description). So several files can carry one delivery's id:
+     `review` must tell the original from its copies.
    - The editorial columns in Video Assets.
    - Post-deploy checks for the service, bucket, key and the Program tab share.
 

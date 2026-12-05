@@ -70,11 +70,12 @@ The limits are constants, tuned on real clips.
 
 In Inkorg → Visa och ändra valt klipp, next to Spara:
 
-- **Transkodera och Spara…** opens a list of the profiles. Each one either shows what would change
-  ("H.264 High → ProRes 422 HQ · .mp4 → .mov · ljud stereo → 8 × mono"), an estimate of size and
-  time, and any warning; or why it cannot be offered ("bildfrekvensen 30 → 50 kommer i fas 2").
-- Picking one asks for confirmation (and says when the in and out points are applied too), then
-  shows the progress as for a trim: "Transkoderar… n %", "Sparar…", "Gör en förhandsvisning…".
+- **Transkodera och Spara…** (since 2026-12-05) converts to the clip's Intention only, so there is
+  no list: it goes straight to a summary of what would change ("H.264 High → ProRes 422 HQ, .mp4 →
+  .mov, ljud stereo → 8 × mono"), an estimate of size and time, and any warning, with Ok and
+  Avbryt; or why it cannot ("Klippet godkänns redan.") with Stäng. It says when the in and out
+  points are applied too. Before intentions it opened a list of every profile to pick from.
+- Ok shows the progress as for a trim: "Transkoderar… n %", "Sparar…", "Gör en förhandsvisning…".
 - Afterwards the window shows the original again, with **Visa det nya klippet**; the new clip
   reaches Video Inbox within a minute.
 

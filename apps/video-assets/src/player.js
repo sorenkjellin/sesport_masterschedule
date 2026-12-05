@@ -80,14 +80,27 @@ function showSelectedVideo() {
     ui.alert('Visa video', pick.error, ui.ButtonSet.OK);
     return;
   }
+  // What the dialog converts to and judges the length by is the intention stored on the file: make
+  // sure it is the one the row shows (handleEdit stores it, but may have failed).
+  try {
+    const stored = (Drive.Files.get(pick.id, { supportsAllDrives: true, fields: 'properties' }).properties || {})[INTENTION_PROPERTY];
+    if (stored !== pick.intention) {
+      const props = {};
+      props[INTENTION_PROPERTY] = pick.intention;
+      setDriveProperties_(pick.id, props);
+    }
+  } catch (e) {
+    console.log(`The intention of ${pick.id} was not checked on the file: ${e.message}`);
+  }
   const template = HtmlService.createTemplateFromFile('playerDialog');
   template.data = JSON.stringify({ id: pick.id, name: pick.name }).replace(/</g, '\\u003c');
   ui.showModalDialog(template.evaluate().setWidth(1100).setHeight(760), pick.name);
 }
 
 /**
- * The clip on range's first row of sheet: { id, name }, or { error } (in Swedish) when sheet is not
- * a video tab, the row is not a clip, or the file is not a video or is gone.
+ * The clip on range's first row of sheet: { id, name, intention }, or { error } (in Swedish) when
+ * sheet is not a video tab, the row is not a clip, the file is not a video or is gone, or the clip
+ * has no Intention that is a profile (it is trimmed and converted for that profile).
  */
 function selectedVideo_(sheet, range) {
   if (PLAYER_SHEETS.indexOf(sheet.getName()) < 0 || !range) return { error: PICK_A_CLIP };
@@ -104,7 +117,13 @@ function selectedVideo_(sheet, range) {
     return { error: `"${name}" finns inte längre i Drive. Uppdatera listan.` };
   }
   if (!isVideoFile_(mimeType)) return { error: `"${name}" är ingen video.` };
-  return { id: id, name: name };
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
+  const at = headers.indexOf(INTENTION_HEADER);
+  const intention = at >= 0 ? String(sheet.getRange(row, at + 1).getDisplayValue()).trim() : '';
+  const profileSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PROFILES_SHEET);
+  const profile = intention && profileSheet ? profileFor_(readProfiles_(profileSheet, headers), intention) : null;
+  if (!profile) return { error: NO_INTENTION };
+  return { id: id, name: name, intention: profile.name };
 }
 
 /**

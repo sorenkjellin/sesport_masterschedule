@@ -116,14 +116,15 @@ function googleApi(options = {}) {
 
   /**
    * Uploads body (a Blob of size bytes) as a new file called name in the folder parent (a resumable
-   * upload, so it can be large), with a description. Returns its id and md5Checksum.
+   * upload, so it can be large), with a description and Drive properties. Returns its id and md5Checksum.
    */
-  async function createFile({ parent, name, body, size, contentType, description }) {
+  async function createFile({ parent, name, body, size, contentType, description, properties }) {
     const start = await call(DRIVE_UPLOAD.slice(0, -1) + '?uploadType=resumable&supportsAllDrives=true&fields=' + encodeURIComponent('id,name,md5Checksum'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': contentType,
         'X-Upload-Content-Length': String(size) },
-      body: JSON.stringify({ name, parents: [parent], mimeType: contentType, description: description || '' }),
+      body: JSON.stringify(Object.assign({ name, parents: [parent], mimeType: contentType, description: description || '' },
+        properties && Object.keys(properties).length ? { properties } : {})),
     });
     const session = start.headers.get('location');
     if (!session) throw new Error('Drive gave no upload address');

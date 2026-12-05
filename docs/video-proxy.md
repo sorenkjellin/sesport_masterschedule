@@ -5,6 +5,12 @@ the clip frame by frame, with its timecode, frame number and length. Set in and 
 the new length. **Spara** and **Transkodera och Spara…** save a **new clip** next to the original, which
 is left as it is. These are phases 1–3 of view-and-trim (docs/video-trim-plan.md).
 
+**Only a clip with an Intention** that is a profile (docs/video-validation.md): the window trims and
+converts for that profile. Without one it does not open, and says "Du kan inte ändra ett klipp som
+inte har en Intention". A new clip from Spara or Transkodera och Spara gets the original's intention
+and, for a clip delivered through the ingest API, its delivery metadata (supplier, title, sport,
+league, editor, rights) and the supplier's description, followed by what was done to it.
+
 **Only in the inbox.** Clips are trimmed before they go to production. Video Assets has no player:
 Drive's own player is enough there.
 - **Every video in Video Inbox gets its proxy in advance**, so it is ready when opened. Making the
@@ -87,10 +93,13 @@ done, the window shows the original again, with **Visa det nya klippet**.
 - Only one new clip at a time is made from a clip. Someone who opens it meanwhile sees the job's
   progress.
 
-## Transkodera och Spara: a new clip that fits a profile
+## Transkodera och Spara: a new clip that fits its intention
 
-**Transkodera och Spara…** lists the profiles in Video Profiles. For each one it either says what the clip
-would become, or why it cannot (docs/video-convert-plan.md has the details):
+**Transkodera och Spara…** converts to the profile of the clip's Intention; there is nothing to
+choose. What it would do is worked out while the clip is shown, so the button goes straight to a
+summary: what the clip becomes, what changes, the size and time, and any warning, with **Ok** and
+**Avbryt**. When there is nothing to do, or it cannot be done, the summary says why ("Klippet
+godkänns redan.") with only **Stäng** (docs/video-convert-plan.md has the details):
 
 - **What can change:**
   - the codec (ProRes 422 HQ, 422, 422 LT, 4444, H.264 High or Main, H.265 Main or Main 10, picked from
@@ -101,8 +110,8 @@ would become, or why it cannot (docs/video-convert-plan.md has the details):
   - the audio layout: the clip's first two channels become the stereo pair, the rest silent;
   - the frame rate (23.976 or 29.97 → 50, say), by repeating whole frames: the same length, no
     artefacts, a slight hitch now and then on pans. Progressive clips only.
-- **What cannot yet:** HDR and portrait clips, and interlaced clips at another frame rate. Such
-  profiles say so in the list.
+- **What cannot yet:** HDR and portrait clips, and interlaced clips at another frame rate. The
+  summary says so.
 - **The quality guard:** a clip too compressed to be worth upgrading is refused, and a meagre one
   is warned about.
 - **The picture is copied when it can be.** When only the audio or container changes, the video

@@ -1,5 +1,5 @@
-// Transkodera och Spara… in Inkorg → Visa och ändra valt klipp: converts a clip so that a profile in Video
-// Profiles approves it: another codec, container, size, scan, audio layout or frame rate
+// Transkodera och Spara… in Inkorg → Visa och ändra valt klipp: converts a clip so that the profile of its
+// intention (Video Profiles; the clip's Intention in Video Inbox, inbox.js) approves it: another codec, container, size, scan, audio layout or frame rate
 // (docs/video-convert-plan.md; a frame rate by repeating or dropping whole frames). For each
 // profile, a concrete target is picked from the clip's probe results (stored on the file) and the profile's rules (conversionPlan_); the
 // window lists them, and the video-proxy job converts the clip as it trims one (with the in and
@@ -42,6 +42,10 @@ const CONVERT_MAX_MINUTES = 150;
 const RATE_1080 = 1920 * 1080;
 // The frame rates a clip can be converted to (as the probe writes them), when a profile wants another.
 const FRAME_RATES = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 100, 119.88, 120];
+
+const ALREADY_APPROVED = 'Klippet godkänns redan.';
+// What the player says when a clip has no intention that is a profile (player.js, and here).
+const NO_INTENTION = 'Du kan inte ändra ett klipp som inte har en Intention';
 
 /** A frame rate as written for people: 23,976, 50. */
 function fpsText_(fps) {
@@ -283,7 +287,7 @@ function conversionPlan_(clip, profiles, p, sizeBytes) {
   if (ext !== clip.ext) changes.push(`${clip.ext || '(ingen)'} → ${ext}`);
 
   if (video === 'copy' && !audio && ext === clip.ext) {
-    return no(allows('duration', clip.seconds) ? 'Klippet godkänns redan.' : 'Bara längden stämmer inte: sätt in- och ut-punkter och Spara.');
+    return no(allows('duration', clip.seconds) ? ALREADY_APPROVED : 'Bara längden stämmer inte: sätt in- och ut-punkter och Spara.');
   }
 
   // How big and how long, for the whole clip.
@@ -336,23 +340,48 @@ function conversionOptions_(file) {
   return { probed: true, options: options };
 }
 
-/** Called by the window (Transkodera och Spara…): what the clip can be transcoded to. */
-function conversionOptions(fileId) {
+/**
+ * The one conversion Transkodera och Spara… makes of file: to the profile of its intention
+ * (sesport.intention). { probed, intention, plan } with plan as conversionPlan_ gives it (key: the
+ * profile's name), or { probed, intention, plan: null, reason } when there is nothing to do or it
+ * cannot be done. An MXF not probed yet can still become a .mov as it is ("Byt till .mov"); a probed
+ * one is never kept as MXF, so there is always something to do.
+ */
+function conversionFor_(file) {
+  const clip = clipForConversion_(file);
+  const intention = String((file.properties || {})[INTENTION_PROPERTY] || '').trim();
+  const mov = clip.ext === '.mxf' ? movPlan_(clip, file.size) : null;
+  if (!clip.probed) {
+    return { probed: false, intention: intention, plan: mov,
+             reason: mov ? '' : 'Klippet är inte analyserat än, så det kan inte jämföras med Intentionens krav.' };
+  }
+  const profiles = profilesForConversion_();
+  const profile = profiles && profileFor_(profiles, intention);
+  if (!profile) return { probed: true, intention: intention, plan: null, reason: NO_INTENTION };
+  const plan = conversionPlan_(clip, profiles, profile, file.size);
+  plan.key = profile.name;
+  return plan.ok ? { probed: true, intention: profile.name, plan: plan }
+    : { probed: true, intention: profile.name, plan: null, reason: plan.reason };
+}
+
+/** Called by the window when a clip is shown: what Transkodera och Spara… would do (conversionFor_). */
+function conversionPlan(fileId) {
   const file = Drive.Files.get(fileId, { supportsAllDrives: true, fields: 'id,name,mimeType,size,properties' });
-  return conversionOptions_(file);
+  return conversionFor_(file);
 }
 
 /**
- * Called by the window: converts fileId as the option key says (a profile's name, or '.mov'), with
- * the frames inFrame..outFrame. md5: the content the person looked at. Returns { run } for
- * trimStatus. The target is worked out again here: the window only names it.
+ * Called by the window: converts fileId as conversionFor_ says, with the frames inFrame..outFrame.
+ * key: the plan the person was shown (the intention's name, or '.mov'); md5: the content they looked
+ * at. Returns { run } for trimStatus. The target is worked out again here: the window only names it.
  */
 function saveConversion(fileId, key, inFrame, outFrame, md5) {
   const cfg = proxyConfig_();
   const file = trimmableFile_(cfg, fileId, md5);
-  const option = conversionOptions_(file).options.filter(function (o) { return o.key === key; })[0];
-  if (!option) throw new Error(`Det finns ingen profil "${key}".`);
-  if (!option.ok) throw new Error(option.reason);
+  const found = conversionFor_(file);
+  if (!found.plan) throw new Error(found.reason);
+  if (found.plan.key !== key) throw new Error(`Klippets Intention är nu ${found.intention || 'tom'}. Stäng och öppna klippet igen.`);
+  const option = found.plan;
   const proxy = readProxyStatus_(cfg, proxyObject_(file));
   const frames = proxy && proxy.state === 'done' ? Number(proxy.frames) : 0;
   if (!frames) throw new Error('Klippet har ingen förhandsvisning än. Stäng och öppna det igen.');

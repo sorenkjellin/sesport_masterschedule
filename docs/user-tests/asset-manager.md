@@ -186,7 +186,25 @@ The original is never changed: each save makes a new clip next to it ("…-TRIM.
 
 ### Transkodera och Spara… (phase 1: codec, container, size, audio)
 
-Use clips you can spare, and at least one profile the clip fails only on codec or audio.
+Use clips you can spare, and at least one profile the clip fails only on codec or audio. Since
+2026-12-05 it converts to the clip's Intention only (tests 85–88); 57 tested the list before that.
+
+- [ ] **85. No intention.** Select a clip without an Intention (or with one that is no profile) and
+      choose Inkorg → Visa och ändra valt klipp. *Expect:* no window; a message "Du kan inte ändra
+      ett klipp som inte har en Intention".
+- [ ] **86. The length verdict.** Open a clip its intention does not approve, whatever the length
+      (e.g. the wrong frame rate). *Expect:* under the controls "Klippet uppfyller inte
+      Intentionens krav".
+- [ ] **87. Straight to the summary.** Transkodera och Spara…. *Expect:* no "Hämtar profilerna…" and
+      no list: at once "Transkodera för <intention>?" with what changes, the size and time, the
+      warnings, and the buttons Avbryt and Ok. Ok starts it; the new clip has the same Intention in
+      Video Inbox.
+- [ ] **89. A delivered clip, trimmed.** Spara a part of a clip delivered through the ingest API.
+      *Expect:* the new clip's row has the same Intention, and the note on its name the same
+      Supplier, Title, Sport, League, Rights and Editor; its Description is the supplier's, then
+      what was done ("…, trimmad till bild …").
+- [ ] **88. Nothing to do.** Transkodera och Spara… on a clip its intention already approves.
+      *Expect:* "Klippet godkänns redan." with only Stäng.
 
 - [x] **57. The list.** Open a clip no profile approves, and Transkodera och Spara…. *Expect:* every profile,
       the possible ones first, each with what changes, a size and a time; the rest with a reason

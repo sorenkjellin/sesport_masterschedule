@@ -51,16 +51,6 @@
     .overlay .warn:empty { display: none; }
     .overlay .row { justify-content: flex-end; margin-top: 14px; }
     button:disabled { opacity: .45; cursor: default; }
-    /* Transkodera och Spara…: the profiles, each a button with what would change, or why it cannot. */
-    .overlay .box.wide { max-width: 760px; width: 92%; max-height: 86vh; display: flex; flex-direction: column; }
-    .options { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
-    .option { text-align: left; width: 100%; padding: 8px 12px; background: #141c33; }
-    .option b { color: var(--gold); }
-    .option .what { color: var(--text); margin-left: 8px; }
-    .option .detail { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
-    .option .warn { display: block; color: var(--warn); font-size: 13px; margin-top: 2px; background: none; padding: 0; }
-    .option:disabled { opacity: .6; }
-    .option:disabled b { color: var(--muted); }
     .tc { font: bold 22px/1 "Roboto Mono", Menlo, Consolas, monospace; color: var(--gold); margin: 0 10px 0 14px;
           letter-spacing: .5px; }
     .mono { font-family: "Roboto Mono", Menlo, Consolas, monospace; }
@@ -112,7 +102,7 @@
       <span class="newlength" id="newlength"></span>
       <span class="actions">
         <button class="save" id="save" disabled title="Spara delen mellan in- och ut-punkten som ett nytt klipp">Spara…</button>
-        <button id="convert" title="Spara klippet (eller delen) som ett nytt klipp som en profil godkänner: kodek, behållare, storlek, ljud">Transkodera och Spara…</button>
+        <button id="convert" disabled title="Spara klippet (eller delen) som ett nytt klipp som klippets Intention godkänner: kodek, behållare, storlek, ljud">Transkodera och Spara…</button>
       </span>
     </div>
     <div class="verdict" id="verdict"></div>
@@ -120,17 +110,6 @@
     <div class="info">
       <span id="source"></span>
       <span class="keys"><kbd>mellanslag</kbd> spela · <kbd>←</kbd><kbd>→</kbd> en bild · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> en sekund · <kbd>Home</kbd><kbd>End</kbd> till in/ut · <kbd>I</kbd><kbd>O</kbd> sätt in/ut</span>
-    </div>
-  </div>
-
-  <div class="overlay" id="choose" hidden>
-    <div class="box wide">
-      <h3>Transkodera och spara: välj profil</h3>
-      <p id="chooseText"></p>
-      <div class="options" id="options"></div>
-      <div class="row">
-        <button id="chooseNo">Avbryt</button>
-      </div>
     </div>
   </div>
 
@@ -160,6 +139,8 @@
     let stopAt = null;  // the frame playing stops on: the out point, when playing started before it
     let rules = null;   // what the profiles say about the length (lengthRules_ in player.js)
     let fileInfo = null; // { md5, name, size, trimmable } (videoProxy)
+    let conversion = null; // what Transkodera och Spara… would do: { probed, intention, plan, reason } (conversionPlan in convert.js)
+    let conversionFor = ''; // the clip it was read for
     let sourceInfo = null; // { codec, width, height } of the clip, as the proxy job read it
     let pendingNotice = null; // { text, id, name } shown once the clip is back after a new clip was made
     let reloadedAt = 0;
@@ -260,7 +241,7 @@
       rules = r.rules || null;
       fileInfo = r.file || null;
       if (first) { markIn = 0; markOut = frames - 1; }
-      $('convert').disabled = !(fileInfo && fileInfo.trimmable);
+      readConversion();
       showNotice(pendingNotice);
       pendingNotice = null;
       $('wait').hidden = true;
@@ -403,7 +384,7 @@
       if (rules.error) return { cls: 'muted', text: 'Profilerna kunde inte läsas: ' + rules.error };
       if (!rules.probed) return { cls: 'muted', text: 'Klippet är inte analyserat, så längden jämförs inte med profilerna.' };
       const list = rules.profiles;
-      if (!list.length) return { cls: 'muted', text: 'Inga profiler godkänner klippet, oavsett längd.' };
+      if (!list.length) return { cls: 'muted', text: 'Klippet uppfyller inte Intentionens krav' };
       const ok = list.filter((p) => (p.min == null || seconds >= p.min) && (p.max == null || seconds <= p.max));
       if (ok.length) return { cls: 'ok', text: 'Längden ' + hms(seconds) + ' godkänns för: ' + ok.map((p) => p.name).join(', ') };
       // Too long for every profile: name the longest allowed; else too short: the shortest.
@@ -467,17 +448,20 @@
       waiting(title, text || '', percent);
     }
 
+    /** A question with yes and Avbryt; without yes, only information and Stäng. */
     function confirmBox({ title, text, warnings, yes, onYes }) {
       video.pause();
       $('confirmTitle').textContent = title;
       $('confirmText').textContent = text;
-      $('confirmWarn').textContent = warnings.filter(Boolean).join('\n\n');
+      $('confirmWarn').textContent = (warnings || []).filter(Boolean).join('\n\n');
       $('confirmWarn').style.whiteSpace = 'pre-wrap';
-      $('confirmYes').textContent = yes;
+      $('confirmYes').hidden = !yes;
+      $('confirmYes').textContent = yes || '';
+      $('confirmNo').textContent = yes ? 'Avbryt' : 'Stäng';
       $('confirm').hidden = false;
       $('confirmYes').onclick = () => { $('confirm').hidden = true; onYes(); };
       $('confirmNo').onclick = () => { $('confirm').hidden = true; };
-      $('confirmYes').focus();
+      (yes ? $('confirmYes') : $('confirmNo')).focus();
     }
 
     const minutesText = (m) => (m < 2 ? 'någon minut' : 'ungefär ' + Math.round(m) + ' minuter');
@@ -525,62 +509,47 @@
     // --- Transkodera och Spara (convert.js; the same job as Spara) -----------------------------------------
 
 
+    /**
+     * Reads what Transkodera och Spara… would do with this clip, once per clip, while it is being
+     * looked at: the button then goes straight to the summary. The conversion is to the clip's
+     * Intention, so there is nothing to choose.
+     */
+    function readConversion() {
+      const trimmable = Boolean(fileInfo && fileInfo.trimmable);
+      if (conversionFor === data.id) { $('convert').disabled = !(trimmable && conversion); return; }
+      const id = data.id;
+      conversionFor = id;
+      conversion = null;
+      $('convert').disabled = true;
+      if (!trimmable) return;
+      google.script.run
+        .withFailureHandler((e) => {
+          if (data.id !== id) return;
+          conversion = { plan: null, reason: 'Intentionens krav kunde inte läsas: ' + (e && e.message || e) };
+          $('convert').disabled = false;
+        })
+        .withSuccessHandler((r) => {
+          if (data.id !== id) return;
+          conversion = r;
+          $('convert').disabled = false;
+        })
+        .conversionPlan(id);
+    }
+
     function askConvert() {
-      video.pause();
-      $('chooseText').textContent = 'Hämtar profilerna…';
-      $('options').innerHTML = '';
-      $('choose').hidden = false;
-      $('chooseNo').onclick = () => { $('choose').hidden = true; };
-      google.script.run.withFailureHandler((e) => { $('chooseText').textContent = 'Profilerna kunde inte läsas: ' + (e && e.message || e); })
-        .withSuccessHandler(showOptions).conversionOptions(data.id);
-    }
-
-    function showOptions(r) {
+      if (!conversion) return;
       const length = markOut - markIn + 1;
-      const part = length / frames;
       const seconds = Math.floor(length / fps + 1e-6);
-      $('chooseText').textContent = (r.probed ? '' : 'Klippet är inte analyserat än, så profilerna kan inte jämföras. ') +
-        (trimmed() ? 'In- och ut-punkten gäller också: bara delen ' + tc(markIn) + '–' + tc(markOut) + ' blir kvar.' : '');
-      const list = $('options');
-      list.innerHTML = '';
-      if (!r.options.length) $('chooseText').textContent += ' Det finns inga profiler att transkodera till.';
-      // Those that can be done first.
-      r.options.slice().sort((a, b) => (b.ok ? 1 : 0) - (a.ok ? 1 : 0)).forEach((o) => {
-        const b = document.createElement('button');
-        b.className = 'option';
-        const name = document.createElement('b');
-        name.textContent = o.name;
-        b.append(name);
-        if (!o.ok) {
-          b.disabled = true;
-          const why = document.createElement('span');
-          why.className = 'detail';
-          why.textContent = o.reason;
-          b.append(why);
-        } else {
-          const what = document.createElement('span');
-          what.className = 'what';
-          what.textContent = '→ ' + o.label;
-          const detail = document.createElement('span');
-          detail.className = 'detail';
-          detail.textContent = o.changes.join(' · ') + ' — ' + gbText(o.gb * part) + ', ' + minutesText(o.minutes * part);
-          b.append(what, detail);
-          lengthWarnings(o, seconds).concat(o.warnings).forEach((w) => {
-            const warn = document.createElement('span');
-            warn.className = 'warn';
-            warn.textContent = w;
-            b.append(warn);
-          });
-          b.onclick = () => { $('choose').hidden = true; askConversion(o, part, seconds); };
-        }
-        list.append(b);
-      });
+      if (!conversion.plan) {
+        return confirmBox({ title: 'Transkodera och Spara', text: conversion.reason });
+      }
+      askConversion(conversion.plan, length / frames, seconds);
     }
 
-    /** The profile's length limits against the length kept. */
+    /** The intention's length limits against the length kept. */
     function lengthWarnings(o, seconds) {
-      if (o.max != null && seconds > o.max) return ['För lång för profilen (' + hms(seconds) + '): högst ' + hms(o.max) + '. Trimma klippet.'];
-      if (o.min != null && seconds < o.min) return ['För kort för profilen (' + hms(seconds) + '): minst ' + hms(o.min) + '.'];
+      if (o.max != null && seconds > o.max) return ['För lång för Intentionen (' + hms(seconds) + '): högst ' + hms(o.max) + '. Trimma klippet.'];
+      if (o.min != null && seconds < o.min) return ['För kort för Intentionen (' + hms(seconds) + '): minst ' + hms(o.min) + '.'];
       return [];
     }
 
@@ -588,11 +557,11 @@
       const kept = trimmed() ? ' Bara delen ' + tc(markIn) + '–' + tc(markOut) + ' (' + tc(markOut - markIn + 1) + ') kommer med.' : '';
       const ext = (/\.[a-z0-9]+$/.exec(o.label) || [''])[0];
       confirmBox({
-        title: 'Transkodera till ' + o.name + '?',
+        title: o.key === '.mov' ? 'Byt till .mov?' : 'Transkodera för ' + o.name + '?',
         text: 'Klippet blir ' + o.label + ': ' + o.changes.join(', ') + '.' + kept + ' Det sparas som ' + newName(true, ext) + '.' +
           newClipText(o.gb * part, o.minutes * part),
         warnings: lengthWarnings(o, seconds).concat(o.warnings),
-        yes: 'Transkodera och Spara',
+        yes: 'Ok',
         onYes: () => {
           busy('Startar transkodningen…', 'Jobbet startar… det kan ta upp till en minut.');
           google.script.run.withSuccessHandler((r) => followTrim(r.run)).withFailureHandler(trimFailed)
@@ -651,8 +620,8 @@
     $('scrub').addEventListener('input', () => seek(Number($('scrub').value)));
 
     window.addEventListener('keydown', (e) => {
-      if (!$('confirm').hidden || !$('choose').hidden) {
-        if (e.key === 'Escape') { e.preventDefault(); $('confirm').hidden = true; $('choose').hidden = true; }
+      if (!$('confirm').hidden) {
+        if (e.key === 'Escape') { e.preventDefault(); $('confirm').hidden = true; }
         return;
       }
       if ($('controls').hidden || e.metaKey || e.ctrlKey || e.altKey) return;
