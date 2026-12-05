@@ -112,7 +112,7 @@ async function probeAll(ids, { api, sheet, timeZone = 'Europe/Stockholm', run, n
  * without them, or when the call fails, the watcher validates as before: this only logs.
  * Resolves what happened, for the log and the tests.
  */
-async function askToValidate(env, { fetchFn = fetch, timeoutMs = 60000 } = {}) {
+async function askToValidate(env, { fetchFn = fetch, timeoutMs = 90000 } = {}) {
   const url = String(env.VALIDATE_URL || '').trim();
   const secret = String(env.VALIDATE_SECRET || '').trim();
   if (!url || !secret) return 'not set up';

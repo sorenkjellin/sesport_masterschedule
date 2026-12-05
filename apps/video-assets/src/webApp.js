@@ -5,7 +5,7 @@
 //
 //   POST <web app URL>   {"secret": "…", "action": "validate"}
 //   → {"ok": true, "validated": true|false}   validated: whether anything had changed (validateIfChanged_)
-//   → {"ok": true, "busy": true}              a move or the watcher holds the lock: the watcher catches up
+//   → {"ok": true, "busy": true}              a move or the watcher held the lock for 50 s: the watcher catches up
 //   → {"ok": false, "error": "…"}             a wrong secret, or no secret set here
 //
 // It runs as whoever deployed it, and anyone may call it: the probe job has no Google account the
@@ -31,7 +31,8 @@ function handleWebRequest_(body) {
   if (!secret || !sameSecret_(String(request.secret || ''), secret)) return { ok: false, error: 'not allowed' };
   if (request.action !== 'validate') return { ok: false, error: 'unknown action' };
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) return { ok: true, busy: true };
+  // The watcher's run that started the probe often still holds it (mail, proxies): wait for it.
+  if (!lock.tryLock(50000)) return { ok: true, busy: true };
   try {
     return { ok: true, validated: validateIfChanged_() };
   } finally {

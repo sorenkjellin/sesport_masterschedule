@@ -72,14 +72,14 @@ function runWatcher_() {
   } catch (e) {
     console.log('No mails about normalised images: ' + e.message);
   }
-  // Probe results arrive after the tab was rebuilt (the job writes them), so a run that did not just
-  // rebuild it validates, when something changed; a rebuild validates by itself.
-  if (!watched.length) {
-    try {
-      validateIfChanged_();
-    } catch (e) {
-      console.log('Validation failed: ' + e.message);
-    }
+  // Probe results arrive after the tab was rebuilt (the job writes them), so every run ends by
+  // validating, when something changed: also one that rebuilt the tab, since the probe it started
+  // may have finished meanwhile, while this run held the lock the probe job's call waits for
+  // (webApp.js).
+  try {
+    validateIfChanged_();
+  } catch (e) {
+    console.log('Validation failed: ' + e.message);
   }
 }
 
