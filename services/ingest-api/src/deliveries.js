@@ -2,6 +2,9 @@
 //   deliveries/<id>.json                       the delivery: what the API shows, plus `internal`
 //   external/<supplier>/<sha256 of externalId>.json   { id }: finds a delivery by the supplier's own id
 //   uploads/<id>/<filename>                    the file while it is being uploaded and copied
+//   open/<id>                                  a delivery the sweep looks at (server.js): in the inbox
+//                                              waiting for or able to change its verdict, or with a
+//                                              callback waiting
 //
 // Every change is a read, then a write that only succeeds if nobody wrote in between (Cloud Storage's
 // generation precondition), retried on a clash. So the service's instances and the copy job never
@@ -10,6 +13,9 @@
 const crypto = require('node:crypto');
 
 const ATTEMPTS = 5;
+// What a supplier sees change, and is called back about.
+const signature = (d) => JSON.stringify([d.status, d.technical || null, d.review || null, d.error || null]);
+const OPEN_STATUSES = ['in_inbox', 'checked'];
 
 function deliveryStore(storage, bucket) {
   const object = (id) => `deliveries/${id}.json`;
@@ -31,10 +37,19 @@ function deliveryStore(storage, bucket) {
       const r = await storage.readJson(bucket, object(id));
       if (!r) return null;
       const d = r.value;
+      const before = signature(d);
       if (!change(d)) return Object.assign(d, { changed: false });
-      d.updated = now().toISOString();
+      const t = now().toISOString();
+      d.updated = t;
+      // A change the supplier can see is called back about (the latest state, when it is sent).
+      if (signature(d) !== before && d.internal.callbackUrl && !d.internal.callback) {
+        d.internal.callback = { due: t, attempts: 0, since: t };
+      }
+      const opening = !d.internal.open && (OPEN_STATUSES.includes(d.status) || !!d.internal.callback);
+      if (opening) d.internal.open = true;
       try {
         await storage.writeJson(bucket, object(id), d, r.generation);
+        if (opening) await storage.writeJson(bucket, `open/${id}`, {});
         return Object.assign(d, { changed: true });
       } catch (e) {
         if (e.status !== 412 || attempt >= ATTEMPTS) throw e;
@@ -66,7 +81,19 @@ function deliveryStore(storage, bucket) {
     return r ? get(r.value.id) : null;
   }
 
-  return { get, update, create, findByExternalId };
+  /** The ids of the open deliveries. */
+  async function openIds() {
+    return (await storage.list(bucket, 'open/')).map((n) => n.slice(5)).filter((id) => /^dlv_[0-9a-f]{16}$/.test(id));
+  }
+
+  /** Takes a delivery off the open list. */
+  async function close(id) {
+    const d = await update(id, (x) => { if (!x.internal.open) return false; x.internal.open = false; return true; });
+    await storage.remove(bucket, `open/${id}`);
+    return d;
+  }
+
+  return { get, update, create, findByExternalId, openIds, close };
 }
 
 const newId = () => 'dlv_' + crypto.randomBytes(8).toString('hex');

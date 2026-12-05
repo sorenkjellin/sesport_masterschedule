@@ -30,6 +30,22 @@ Each change to a delivery is written only if nobody changed it in between (Cloud
 generation preconditions), so two requests, or the service and the job, never overwrite each
 other, and the copy job is started once.
 
+**The verdict (phase 3).** Every minute, Cloud Scheduler calls `POST /internal/sweep` (with a
+token Google signs for `ingest-push`). For each open delivery (`open/<id>` in the bucket: in the
+inbox, or with a callback waiting), the service reads the Asset Manager's **Video Inbox** and
+takes the verdict people see there (src/verdict.js):
+
+- "Approved for:" in the note on the name: `checked`, accepted, with those profiles;
+- notes on failing cells ("Frame rate should be 50"): `checked`, not accepted, with those reasons;
+- Probe status "Error: …" or "Not a video": `failed`;
+- not probed or not validated yet, or not listed yet: it waits.
+
+The verdict follows the profiles while the clip is in the inbox. When its row is gone (moved or
+deleted), the delivery keeps its last verdict and is closed. **Callbacks:** any change a supplier can
+see is POSTed to its `callbackUrl` (the delivery as GET shows it), signed with the supplier's
+callback secret (`X-Sesport-Signature`), retried after 1, 2, 4 … minutes (at most 2 hours apart)
+for 24 hours.
+
 **Keys.** Each supplier has a key. Only its SHA-256 is stored, in the Secret Manager secret
 `ingest-suppliers`, which Cloud Run mounts as a file. A supplier sees only its own deliveries.
 
@@ -130,6 +146,28 @@ In the Internal Cloud project (where video-proxy and media-probe run), below `PR
 
    The delivery should end `in_inbox`, and the file appear in Inbox/Video (and in Video Inbox
    within a minute, with a mail).
+
+8. **The verdict (phase 3).** Share **the Asset Manager spreadsheet** with
+   `ingest-api@PROJECT.iam.gserviceaccount.com` as **Viewer**, set `INBOX_SPREADSHEET_ID` in
+   job.env, and deploy. Then have Cloud Scheduler run the sweep every minute:
+
+   ```sh
+   gcloud services enable cloudscheduler.googleapis.com --project PROJECT
+   gcloud scheduler jobs create http ingest-sweep --project PROJECT --location europe-west1 \
+     --schedule "* * * * *" --uri URL/internal/sweep --http-method POST \
+     --oidc-service-account-email ingest-push@PROJECT.iam.gserviceaccount.com --oidc-token-audience ingest-api-push \
+     --attempt-deadline 120s
+   ```
+
+9. **A callback secret for each supplier that wants callbacks:**
+
+   ```sh
+   node services/ingest-api/src/suppliers.js callback-secret ~/ingest-suppliers.json Sportway
+   gcloud secrets versions add ingest-suppliers --data-file ~/ingest-suppliers.json --project PROJECT
+   scripts/deploy-ingest-api.sh
+   ```
+
+   The secret is in `~/ingest-callback-secret-Sportway.txt`: send it with the key, then delete it.
 
 **Later, before Sportway uses it:** `ingest.sesport.tv` through a load balancer, with a DNS record
 (docs/ingest-api-plan.md).

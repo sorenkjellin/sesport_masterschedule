@@ -1,6 +1,7 @@
 // The delivery API (docs/ingest-api/openapi.yaml): GET /v1/sports, POST /v1/deliveries,
 // GET /v1/deliveries/{id} and GET /v1/deliveries?externalId=…, plus POST /internal/uploaded, where
-// Pub/Sub tells the service that Cloud Storage has a complete upload.
+// Pub/Sub tells the service that Cloud Storage has a complete upload, and POST /internal/sweep, where
+// Cloud Scheduler has the open deliveries checked every minute (sweep.js: verdicts and callbacks).
 //
 // A delivery moves on in two ways, so it never hangs on one of them: by that Pub/Sub message, and
 // whenever it is read (GET), which looks for the finished upload itself. Either way:
@@ -12,6 +13,7 @@ const { checkNewDelivery, matchSport, sportsFromRows } = require('./validate');
 const { publicView, newId } = require('./deliveries');
 const { supplierFor } = require('./suppliers');
 const { CONTENT_TYPES } = require('./copy');
+const { sweep } = require('./sweep');
 
 const BODY_LIMIT = 64 * 1024;
 const SPORTS_TTL_MS = 5 * 60 * 1000;
@@ -21,7 +23,8 @@ const EXPIRED = 'The upload address expired before the file arrived. POST the sa
 
 /**
  * deps: { api (google.js), store (deliveries.js), suppliers (suppliers.js list), verifyPush (pushAuth.js),
- *   cfg: { bucket, project, region, copyJob, spreadsheetId, sportsRange }, now, log }
+ *   cfg: { bucket, project, region, copyJob, spreadsheetId, sportsRange, inboxSpreadsheetId, inboxSheet },
+ *   now, log, callbackFetch (replaces fetch for callbacks, in tests) }
  */
 function deliveryService(deps) {
   const { api, store, cfg } = deps;
@@ -161,6 +164,11 @@ function deliveryService(deps) {
       const m = /^uploads\/(dlv_[0-9a-f]{16})\//.exec(a.objectId || '');
       if (a.eventType === 'OBJECT_FINALIZE' && a.bucketId === cfg.bucket && m) await uploaded(m[1]);
       return [204, null];
+    }
+    if (req.method === 'POST' && url.pathname === '/internal/sweep') {
+      if (!(await deps.verifyPush(req.headers.authorization))) return [403, { errors: ['not from our scheduler'] }];
+      await readBody(req);
+      return [200, await sweep({ api, store, cfg, suppliers: deps.suppliers, now, log, callbackFetch: deps.callbackFetch })];
     }
     // Not /healthz: Cloud Run keeps paths ending in z for itself.
     if (url.pathname === '/health') return [200, { ok: true }];

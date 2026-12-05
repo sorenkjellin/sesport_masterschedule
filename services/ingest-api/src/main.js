@@ -10,6 +10,7 @@
 //   INBOX_FOLDER_ID   Inbox/Video in Drive (the job's)
 //   SPREADSHEET_ID    the master schedule (its Program tab has the sports and leagues)
 //   SPORTS_RANGE      default Program!A2:B
+//   INBOX_SPREADSHEET_ID   the Asset Manager (its Video Inbox has the verdicts: verdict.js)
 //   SUPPLIERS_FILE    the suppliers and their key hashes (suppliers.js), mounted from Secret Manager
 //   PUSH_AUDIENCE, PUSH_SERVICE_ACCOUNT   what Pub/Sub's pushes must carry (pushAuth.js)
 //   PORT              set by Cloud Run
@@ -46,6 +47,7 @@ async function main() {
     cfg: {
       bucket, project: required('PROJECT'), region: required('REGION'), copyJob: required('COPY_JOB'),
       spreadsheetId: required('SPREADSHEET_ID'), sportsRange: process.env.SPORTS_RANGE || 'Program!A2:B',
+      inboxSpreadsheetId: required('INBOX_SPREADSHEET_ID'), inboxSheet: 'Video Inbox',
     },
   });
   const port = Number(process.env.PORT || 8080);

@@ -13,7 +13,7 @@ if [ ! -f "$dir/job.env" ]; then
 fi
 # shellcheck disable=SC1091
 source "$dir/job.env"
-for v in GCP_PROJECT REGION SERVICE COPY_JOB SERVICE_ACCOUNT PUSH_SERVICE_ACCOUNT BUCKET INBOX_FOLDER_ID SPREADSHEET_ID SUPPLIERS_SECRET; do
+for v in GCP_PROJECT REGION SERVICE COPY_JOB SERVICE_ACCOUNT PUSH_SERVICE_ACCOUNT BUCKET INBOX_FOLDER_ID SPREADSHEET_ID INBOX_SPREADSHEET_ID SUPPLIERS_SECRET; do
   if [ -z "${!v:-}" ]; then echo "$v is empty in job.env" >&2; exit 1; fi
 done
 
@@ -36,7 +36,7 @@ gcloud run deploy "$SERVICE" \
   --image "$image" \
   --service-account "$sa" \
   --no-invoker-iam-check \
-  --set-env-vars "BUCKET=$BUCKET,PROJECT=$GCP_PROJECT,REGION=$REGION,COPY_JOB=$COPY_JOB,SPREADSHEET_ID=$SPREADSHEET_ID,PUSH_AUDIENCE=ingest-api-push,PUSH_SERVICE_ACCOUNT=$PUSH_SERVICE_ACCOUNT@$GCP_PROJECT.iam.gserviceaccount.com" \
+  --set-env-vars "BUCKET=$BUCKET,PROJECT=$GCP_PROJECT,REGION=$REGION,COPY_JOB=$COPY_JOB,SPREADSHEET_ID=$SPREADSHEET_ID,INBOX_SPREADSHEET_ID=$INBOX_SPREADSHEET_ID,PUSH_AUDIENCE=ingest-api-push,PUSH_SERVICE_ACCOUNT=$PUSH_SERVICE_ACCOUNT@$GCP_PROJECT.iam.gserviceaccount.com" \
   --set-secrets "/secrets/suppliers.json=$SUPPLIERS_SECRET:latest" \
   --cpu 1 \
   --memory 512Mi \

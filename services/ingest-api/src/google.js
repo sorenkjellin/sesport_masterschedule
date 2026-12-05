@@ -69,6 +69,19 @@ function googleApi(options = {}) {
       const j = await res.json();
       return { size: Number(j.size), md5Hash: j.md5Hash || '', contentType: j.contentType || '' };
     },
+    /** The names of the objects whose names start with prefix. */
+    async list(bucket, prefix) {
+      const names = [];
+      let pageToken = '';
+      do {
+        const res = await call(`${base.storage}/storage/v1/b/${enc(bucket)}/o?prefix=${enc(prefix)}&fields=nextPageToken,items(name)` +
+          (pageToken ? '&pageToken=' + enc(pageToken) : ''));
+        const j = await res.json();
+        for (const o of j.items || []) names.push(o.name);
+        pageToken = j.nextPageToken || '';
+      } while (pageToken);
+      return names;
+    },
     async remove(bucket, object) {
       const res = await call(objectUrl(bucket, object), { method: 'DELETE' }, [404]);
       await res.arrayBuffer();
@@ -119,6 +132,14 @@ function googleApi(options = {}) {
     async values(spreadsheetId, range) {
       const res = await call(`${base.sheets}/v4/spreadsheets/${enc(spreadsheetId)}/values/${enc(range)}`);
       return (await res.json()).values || [];
+    },
+    /** A tab's rows, each { values: [{ formattedValue, note }] }: what is shown, with notes. */
+    async grid(spreadsheetId, sheetName) {
+      const range = `'${sheetName.replace(/'/g, "''")}'`;
+      const res = await call(`${base.sheets}/v4/spreadsheets/${enc(spreadsheetId)}?ranges=${enc(range)}&includeGridData=true` +
+        `&fields=${enc('sheets(data(rowData(values(formattedValue,note))))')}`);
+      const j = await res.json();
+      return (((j.sheets || [])[0] || {}).data || [])[0] ? j.sheets[0].data[0].rowData || [] : [];
     },
   };
 

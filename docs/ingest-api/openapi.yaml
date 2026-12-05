@@ -337,9 +337,10 @@ components:
             width: { type: integer, example: 1920 }
             height: { type: integer, example: 1080 }
             frameRate: { type: number, example: 23.976 }
-            scan: { type: string, example: progressive }
+            scan: { type: string, example: Progressive }
             mbit: { type: number, example: 21.4 }
             bitDepth: { type: integer, example: 8 }
+            alpha: { type: string, example: 'No' }
             audio: { type: string, example: stereo (2 ch) }
 
     Review:

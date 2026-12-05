@@ -6,7 +6,9 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 
 // drivePuts(n): what the nth PUT to a Drive upload answers instead (e.g. 503), or nothing to answer normally.
-function fakeGoogle({ sheetRows = [], onJob = () => {}, drivePuts = () => null } = {}) {
+// inboxGrid: Video Inbox as rows of [{ formattedValue, note }] (changeable: fake.inboxGrid = …).
+function fakeGoogle({ sheetRows = [], onJob = () => {}, drivePuts = () => null, inboxGrid = [] } = {}) {
+  const state = { inboxGrid };
   let drivePutCount = 0;
   const objects = new Map();   // "bucket/object" -> { data, generation, contentType }
   const driveFiles = new Map(); // id -> { name, parents, description, properties, mimeType, data }
@@ -58,6 +60,11 @@ function fakeGoogle({ sheetRows = [], onJob = () => {}, drivePuts = () => null }
     }
     if (req.headers.authorization !== 'Bearer token') return send(res, 401, { error: 'no token' });
 
+    if ((m = /^\/storage\/v1\/b\/([^/]+)\/o$/.exec(p)) && req.method === 'GET') {
+      const prefix = decodeURIComponent(m[1]) + '/' + (url.searchParams.get('prefix') || '');
+      const items = [...objects.keys()].filter((k) => k.startsWith(prefix)).map((k) => ({ name: k.slice(m[1].length + 1) }));
+      return send(res, 200, { items });
+    }
     if ((m = /^\/storage\/v1\/b\/([^/]+)\/o\/([^/]+)$/.exec(p))) {
       const key = decodeURIComponent(m[1]) + '/' + decodeURIComponent(m[2]);
       const o = objects.get(key);
@@ -102,6 +109,9 @@ function fakeGoogle({ sheetRows = [], onJob = () => {}, drivePuts = () => null }
         } });
       return send(res, 200, {}, { Location: `${base}/session/${token}` });
     }
+    if (/^\/v4\/spreadsheets\/[^/]+$/.exec(p) && url.searchParams.get('includeGridData') === 'true') {
+      return send(res, 200, { sheets: [{ data: [{ rowData: state.inboxGrid.map((values) => ({ values })) }] }] });
+    }
     if ((m = /^\/v4\/spreadsheets\/[^/]+\/values\/(.+)$/.exec(p))) return send(res, 200, { range: decodeURIComponent(m[1]), values: sheetRows });
     if ((m = /^\/v2\/projects\/[^/]+\/locations\/[^/]+\/jobs\/([^/:]+):run$/.exec(p)) && req.method === 'POST') {
       const body = JSON.parse((await read(req)).toString());
@@ -120,6 +130,7 @@ function fakeGoogle({ sheetRows = [], onJob = () => {}, drivePuts = () => null }
     base = `http://127.0.0.1:${server.address().port}`;
     resolve({
       base, objects, driveFiles, jobs,
+      set inboxGrid(g) { state.inboxGrid = g; },
       bases: { storage: base, drive: base, sheets: base, run: base },
       close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }),
     });

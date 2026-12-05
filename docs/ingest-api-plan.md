@@ -1,8 +1,8 @@
 # Plan: an API for suppliers to deliver videos to Video Inbox
 
 Status: phase 1 (the documentation for Sportway) written; phase 2 built: the receiver is live
-(services/ingest-api, docs/ingest-api.md), and Video Inbox shows the delivered metadata (R–X). Before
-Sportway uses it: ingest.sesport.tv.
+(services/ingest-api, docs/ingest-api.md), and Video Inbox shows the delivered metadata (R–X); phase 3
+(the verdict and callbacks) built, not yet deployed. Before Sportway uses it: ingest.sesport.tv.
 
 External suppliers deliver clips over HTTPS, with metadata, and ask how each clip is doing. A
 delivered clip ends up in **Inbox/Video** like any other upload: listed in Video Inbox, mailed
@@ -208,11 +208,12 @@ this plan.
 ## How the verdict gets back to the API
 
 Probing (media-probe) and validation (the Asset Manager's validation.js) already run for every
-inbox clip. The Asset Manager reports to the service whenever it validates a clip that has a
-`sesport.delivery`, and whenever the Action column moves or deletes one, by calling a private
-endpoint, `POST /internal/deliveries/{id}/verdict`. Only the Asset Manager's account may call it.
-The service updates the JSON and sends the callback. So there is one validation, the one people see
-in the sheet, and the supplier gets the same answer.
+inbox clip. The service reads the verdict from Video Inbox itself, every minute (Cloud Scheduler →
+`POST /internal/sweep`): the "Approved for:" note, the notes on failing cells, Probe status. So there
+is one validation, the one people see in the sheet, and the supplier gets the same answer.
+(Decided 2026-12-05, instead of the Asset Manager calling a private endpoint: no change to the
+Asset Manager and no new way in, only a Viewer share of its spreadsheet. The cost: the service
+depends on Video Inbox's headers and notes.)
 
 ## Phases
 
