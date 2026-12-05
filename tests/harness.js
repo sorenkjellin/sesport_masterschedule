@@ -297,6 +297,7 @@ function fakeFile(o, parent) {
     // Not Apps Script: the checksum and properties the fake Drive advanced service keeps (fakeDriveFiles).
     md5: () => o.md5,
     properties: Object.assign({}, o.properties),
+    description: o.description,
     getParent: () => file.parent,
     moveTo(folder) {
       file.parent.files.splice(file.parent.files.indexOf(file), 1);
@@ -344,14 +345,15 @@ function fakeDriveFiles(folders) {
       get(id) {
         const f = findFakeFile(Object.values(folders), id);
         if (!f) throw new Error('File not found: ' + id);
-        return { md5Checksum: f.md5() };
+        return { md5Checksum: f.md5(), properties: Object.assign({}, f.properties), description: f.description };
       },
       list(args) {
         service.lists++;
         const id = /'([^']+)' in parents/.exec(args.q)[1];
         const folder = findFakeFolder(Object.values(folders), id);
         if (!folder) throw new Error('Folder not found: ' + id);
-        return { files: folder.files.map((f) => ({ id: f.getId(), properties: Object.assign({}, f.properties) })) };
+        return { files: folder.files.map((f) => Object.assign({ id: f.getId(), properties: Object.assign({}, f.properties) },
+          f.description ? { description: f.description } : {})) };
       },
       update(resource, id) {
         const f = findFakeFile(Object.values(folders), id);

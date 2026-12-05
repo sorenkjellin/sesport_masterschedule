@@ -28,3 +28,8 @@ Action column.
 - [ ] **5. A big clip, resumed.** Deliver a clip of several GB and break the connection during the
       upload (switch Wi-Fi off for half a minute). *Expect:* the client says the connection broke,
       resumes where it was, and the delivery ends `in_inbox` with the whole file.
+- [ ] **6. The metadata in Video Inbox and the mail.** Deliver a clip with all fields filled.
+      *Expect:* its row in Video Inbox has Supplier, Title, Sport, League, Rights (one line, e.g.
+      "SE · linear, streaming · 2026-12-05 – 2027-05-31"), Editor and Description in R–X; a clip
+      uploaded by hand has them empty. The new-asset mail has "Delivered by: Sportway (…)", the
+      title and the sport under the file.

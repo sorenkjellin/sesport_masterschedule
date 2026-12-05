@@ -546,6 +546,7 @@ test('runPostDeployTests lists the Script Properties by name and warns about unu
 // --- Inbox tabs ------------------------------------------------------------------------------------
 
 const PROBE_COLUMNS = ['Frame rate', 'Width', 'Height', 'Codec', 'Mbit', 'Scan', 'Bit depth', 'Alpha', 'Audio', 'Probe status'];
+const DELIVERY_COLUMNS = ['Supplier', 'Title', 'Sport', 'League', 'Rights', 'Editor', 'Description'];
 const MINUTE_AGO = Date.now() - 60000;
 const LONG_AGO = Date.now() - 30 * 86400000;
 
@@ -593,7 +594,7 @@ test('a new file in Inbox/Video lists all of Inbox/Video in "Video Inbox", sorte
   gas.checkForNewAssets();
   assert.equal(gas.fakes.mail.length, 1, 'the mail still goes out');
   const rows = tab('Video Inbox');
-  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready for edit']);
+  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready for edit', ...DELIVERY_COLUMNS]);
   assert.deepEqual(rows.slice(1).map((r) => [r[0], r[1], r[5]]), [
     ['v1', 'a.mp4', 2 / 86400], // Drive's 2000 ms, as a Sheets duration (until probed)
     ['v2', 'b.mov', 2 / 86400],
@@ -605,6 +606,45 @@ test('a new file in Inbox/Video lists all of Inbox/Video in "Video Inbox", sorte
   assert.equal(rows[2][4], '2048');
   assert.equal(tab('Image Inbox'), null, 'Images had nothing new');
   assert.ok(gas.fakes.logs.includes('Video Inbox: 4 files'));
+});
+
+// What the ingest API puts on a delivered clip (services/ingest-api/src/copy.js).
+const DELIVERED = {
+  'sesport.delivery': 'dlv_0123456789abcdef', 'sesport.supplier': 'Sportway', 'sesport.externalId': 'SW-1',
+  'sesport.title': 'Morgondagens Stjärnor 2026', 'sesport.sport': 'Fotboll', 'sesport.league': 'Fotbollsettan',
+  'sesport.editor': 'Emil Persson', 'sesport.territories': 'SE,NO', 'sesport.platforms': 'linear,streaming',
+  'sesport.rightsFrom': '2026-12-05', 'sesport.rightsTo': '2027-05-31',
+};
+
+test('a clip delivered through the ingest API shows its metadata in Video Inbox, and the mail says who sent it', () => {
+  const { gas, tab } = inboxProject({
+    video: [
+      { id: 'v1', name: 'delivered.mp4', mimeType: 'video/mp4', created: MINUTE_AGO, properties: DELIVERED, description: 'Hela matchen.' },
+      { id: 'v2', name: 'all-rights.mp4', mimeType: 'video/mp4', created: LONG_AGO,
+        properties: { 'sesport.delivery': 'dlv_1', 'sesport.supplier': 'Sportway', 'sesport.title': 'T', 'sesport.sport': 'Handboll' } },
+      { id: 'v3', name: 'by-hand.mp4', mimeType: 'video/mp4', created: LONG_AGO, properties: { 'sesport.codec': 'H.264' }, description: 'notes' },
+    ],
+  });
+  gas.checkForNewAssets();
+  const rows = tab('Video Inbox');
+  const at = rows[0].indexOf('Supplier');
+  assert.equal(at, 17, 'R, after Ready for edit');
+  assert.deepEqual(rows.slice(1).map((r) => [r[1], ...r.slice(at)]), [
+    ['all-rights.mp4', 'Sportway', 'T', 'Handboll', '', 'All', '', ''],
+    ['by-hand.mp4', '', '', '', '', '', '', 'notes'],
+    ['delivered.mp4', 'Sportway', 'Morgondagens Stjärnor 2026', 'Fotboll', 'Fotbollsettan',
+      'SE, NO · linear, streaming · 2026-12-05 – 2027-05-31', 'Emil Persson', 'Hela matchen.'],
+  ]);
+  const [mail] = gas.fakes.mail;
+  assert.match(mail.body, /1\. delivered\.mp4\n(.*\n){4}     • Delivered by: Sportway \(SW-1\)\n     • Title: Morgondagens Stjärnor 2026\n     • Sport: Fotboll, Fotbollsettan\n/);
+});
+
+test('rights read as one line: what is left out means all', () => {
+  const { gas } = inboxProject();
+  assert.equal(gas.rightsText_({}), 'All');
+  assert.equal(gas.rightsText_({ 'sesport.territories': 'SE' }), 'SE · all platforms · no time limit');
+  assert.equal(gas.rightsText_({ 'sesport.platforms': 'social', 'sesport.rightsFrom': '2026-01-01' }), 'all territories · social · from 2026-01-01');
+  assert.equal(gas.rightsText_({ 'sesport.rightsTo': '2027-01-01' }), 'all territories · all platforms · until 2027-01-01');
 });
 
 test('a new file in Inbox/Images lists Inbox/Images in "Image Inbox", without a Duration column', () => {
@@ -754,9 +794,10 @@ test('probe results stay with their video when the tab is rebuilt, and probed vi
   ] });
   gas.refreshInboxLists();
   const rows = tab('Video Inbox');
-  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready for edit']);
+  assert.deepEqual(rows[0], ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size', 'Duration', ...PROBE_COLUMNS, 'Ready for edit', ...DELIVERY_COLUMNS]);
   assert.deepEqual(rows[2].slice(0, 1).concat(rows[2].slice(6)),
-    ['v9', '25', 1920, 1080, 'ProRes 422 HQ', '', 'Interlaced TFF', 10, 'No', '8 × mono (8 ch)', 'Probed 2026-11-21 17:02', ''],
+    ['v9', '25', 1920, 1080, 'ProRes 422 HQ', '', 'Interlaced TFF', 10, 'No', '8 × mono (8 ch)', 'Probed 2026-11-21 17:02', '',
+      ...DELIVERY_COLUMNS.map(() => '')],
     'z.mov moved down a row with its results, each under its header; no Mbit until probed again');
   assert.match(rows[1][O], /^Queued /);
   assert.equal(rows[1][9], '', 'a.mov has no results yet');

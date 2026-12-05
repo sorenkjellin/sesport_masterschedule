@@ -16,6 +16,10 @@ const INBOX_LISTS = [
 // The inbox folders are flat, so no path: the name says it all. Action (D) is the dropdown of
 // actions.js; it holds no value of its own.
 const INBOX_HEADERS = ['Drive file ID', 'Name', 'Drive modified', 'Action', 'Size'];
+// Video Inbox, after Ready for edit: what a supplier delivered a clip with through the ingest API
+// (docs/ingest-api.md), from the file's Drive properties (sesport.supplier …) and its Drive
+// description. Written on every rebuild; empty for files uploaded by hand.
+const DELIVERY_HEADERS = ['Supplier', 'Title', 'Sport', 'League', 'Rights', 'Editor', 'Description'];
 
 /** Menu: Inkorg → Uppdatera inkorgarna. Lists both Inbox subfolders. */
 function refreshInboxLists() {
@@ -82,9 +86,10 @@ function inboxMailNote_(results) {
  * (whole seconds, shown as h:mm:ss), so durations can be summed.
  */
 function listInboxFolder_(folder, list) {
-  // Video Inbox: the probe's columns (F-P), then Ready for edit (Q, player.js).
+  // Video Inbox: the probe's columns (F-P), then Ready for edit (Q, player.js), then the delivery's
+  // metadata (R-X).
   const kept = list.probe ? PROBE_HEADERS.concat([READY_HEADER]) : [];
-  const headers = INBOX_HEADERS.concat(list.probe ? kept : list.duration ? ['Duration'] : []);
+  const headers = INBOX_HEADERS.concat(list.probe ? kept.concat(DELIVERY_HEADERS) : list.duration ? ['Duration'] : []);
   // The probe columns belong to their video, so they move with it (by Drive file ID). They are
   // read by header, before the header row is rewritten, so they survive a change of layout.
   const keptValues = kept.length ? keptColumnsByHeader_(getOrCreateSheet_(list.sheet), kept, ['Duration']) : {};
@@ -132,6 +137,16 @@ function listInboxFolder_(folder, list) {
   formats[durationAt] = durationFormat_();
   writeKeptColumns_(sheet, INBOX_HEADERS.length + 1, kept.length, keptRows, oldLastRow,
     { text: [statusAt, readyAt], formats: formats });
+  // A failure to read the metadata leaves its columns empty; the list itself is fine.
+  let details = {};
+  try {
+    details = driveFolderDetails_(folder);
+  } catch (e) {
+    console.log('Delivery metadata not read: ' + e.message);
+  }
+  writeKeptColumns_(sheet, INBOX_HEADERS.length + kept.length + 1, DELIVERY_HEADERS.length,
+    found.map(function (f) { return deliveryCells_(details[f.id]); }), oldLastRow,
+    { text: DELIVERY_HEADERS.map(function (h, i) { return i; }) });
   const statuses = keptRows.map(function (r) { return r[statusAt]; });
   const probe = startProbes_(sheet, found, statuses);
   // Every video whose Ready for edit is empty gets its proxy for the player (player.js), as every
@@ -145,4 +160,78 @@ function listInboxFolder_(folder, list) {
     console.log('Validation failed: ' + e.message);
   }
   return { count: rows.length, probe: probe };
+}
+
+/**
+ * The Drive properties and description of every file in folder and its subfolders, by file ID:
+ * { properties, description }. One Drive request per folder (per 1000 files).
+ */
+function driveFolderDetails_(folder, out) {
+  out = out || {};
+  let pageToken;
+  do {
+    const res = Drive.Files.list({
+      q: `'${folder.getId()}' in parents and trashed = false`,
+      fields: 'nextPageToken, files(id, properties, description)',
+      pageSize: 1000, pageToken: pageToken,
+      corpora: 'allDrives', supportsAllDrives: true, includeItemsFromAllDrives: true,
+    });
+    (res.files || []).forEach(function (f) { out[f.id] = { properties: f.properties || {}, description: f.description || '' }; });
+    pageToken = res.nextPageToken;
+  } while (pageToken);
+  const subs = folder.getFolders();
+  while (subs.hasNext()) driveFolderDetails_(subs.next(), out);
+  return out;
+}
+
+/** A file's delivery columns (DELIVERY_HEADERS) from its details (driveFolderDetails_). */
+function deliveryCells_(details) {
+  const p = (details && details.properties) || {};
+  const delivered = !!p['sesport.delivery'];
+  return [
+    p['sesport.supplier'] || '',
+    p['sesport.title'] || '',
+    p['sesport.sport'] || '',
+    p['sesport.league'] || '',
+    delivered ? rightsText_(p) : '',
+    p['sesport.editor'] || '',
+    (details && details.description) || '',
+  ];
+}
+
+/**
+ * A delivered file's rights on one line: "SE, NO · linear, streaming · 2026-12-05 – 2027-05-31",
+ * "All" when nothing limits them. Left out means all (docs/ingest-api/supplier-guide.md).
+ */
+function rightsText_(p) {
+  const list = function (s) { return String(s || '').split(',').filter(Boolean).join(', '); };
+  const territories = list(p['sesport.territories']);
+  const platforms = list(p['sesport.platforms']);
+  const from = p['sesport.rightsFrom'] || '';
+  const to = p['sesport.rightsTo'] || '';
+  if (!territories && !platforms && !from && !to) return 'All';
+  const dates = from && to ? `${from} – ${to}` : from ? `from ${from}` : to ? `until ${to}` : 'no time limit';
+  return [territories || 'all territories', platforms || 'all platforms', dates].join(' · ');
+}
+
+/**
+ * For the watcher's mail: gives each new file delivered through the ingest API lines saying who
+ * delivered it and what it is (file.details, shown by newFilesEmailBody_). A file whose details
+ * cannot be read is mailed about as before.
+ */
+function addDeliveryDetails_(newFiles) {
+  newFiles.forEach(function (f) {
+    if (!f.id) return;
+    try {
+      const p = Drive.Files.get(f.id, { fields: 'properties', supportsAllDrives: true }).properties || {};
+      if (!p['sesport.delivery']) return;
+      f.details = [
+        `Delivered by: ${p['sesport.supplier'] || '?'} (${p['sesport.externalId'] || p['sesport.delivery']})`,
+        `Title: ${p['sesport.title'] || ''}`,
+        `Sport: ${[p['sesport.sport'], p['sesport.league']].filter(Boolean).join(', ')}`,
+      ];
+    } catch (e) {
+      console.log(`No delivery details for ${f.name}: ${e.message}`);
+    }
+  });
 }

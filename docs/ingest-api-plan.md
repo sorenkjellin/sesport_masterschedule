@@ -1,7 +1,8 @@
 # Plan: an API for suppliers to deliver videos to Video Inbox
 
-Status: phase 1 (the documentation for Sportway) written; phase 2's receiver built and tested
-(services/ingest-api, docs/ingest-api.md), not yet deployed; the Video Inbox columns still to do.
+Status: phase 1 (the documentation for Sportway) written; phase 2 built: the receiver is live
+(services/ingest-api, docs/ingest-api.md), and Video Inbox shows the delivered metadata (R–X). Before
+Sportway uses it: ingest.sesport.tv.
 
 External suppliers deliver clips over HTTPS, with metadata, and ask how each clip is doing. A
 delivered clip ends up in **Inbox/Video** like any other upload: listed in Video Inbox, mailed

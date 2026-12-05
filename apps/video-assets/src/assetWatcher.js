@@ -47,6 +47,7 @@ function runWatcher_() {
     // First refresh the inbox tab of each subfolder that got new files (inbox.js); the mail then
     // links to the tabs that were updated, and says which could not be. The mail goes out either way.
     beforeMail: function (newFiles) {
+      addDeliveryDetails_(newFiles); // inbox.js: who delivered a clip through the ingest API
       const folders = [];
       newFiles.forEach(function (f) { if (folders.indexOf(f.folderName) < 0) folders.push(f.folderName); });
       try {

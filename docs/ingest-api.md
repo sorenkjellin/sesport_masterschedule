@@ -20,6 +20,11 @@ docs/ingest-api-plan.md. The code is `services/ingest-api`.
    properties (`sesport.supplier`, `sesport.title` …) and the description as its Drive description.
    Then it deletes the upload from the bucket (`in_inbox`). From there the inbox works as for any
    upload: the watcher lists it, mails about it, probes and validates it.
+6. **In the Asset Manager,** Video Inbox shows the metadata in columns R–X (**Supplier**, **Title**,
+   **Sport**, **League**, **Rights**, **Editor**, **Description**), read from the file on every
+   rebuild; rights on one line, e.g. `SE, NO · linear, streaming · 2026-12-05 – 2027-05-31`, or
+   `All`. The new-asset mail names the supplier, the supplier's id, the title, sport and league
+   under the file (apps/video-assets/src/inbox.js).
 
 Each change to a delivery is written only if nobody changed it in between (Cloud Storage's
 generation preconditions), so two requests, or the service and the job, never overwrite each
