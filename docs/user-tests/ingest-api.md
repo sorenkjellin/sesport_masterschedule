@@ -14,7 +14,7 @@ Action column.
 
 ## Phase 2: into the inbox
 
-- [ ] **1. A delivery reaches the inbox.** Deliver a short clip. *Expect:* the client ends with
+- [x] **1. A delivery reaches the inbox.** Deliver a short clip. *Expect:* the client ends with
       `in_inbox` within a minute or so; the clip is in Inbox/Video in Drive, with the description
       under its details; within a minute, the usual new-asset mail and a row in Video Inbox, probed
       and validated like any upload.
