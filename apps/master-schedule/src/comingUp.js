@@ -8,8 +8,6 @@ const KEY = 'comingup';
 const GFX_KEY = 'comingup-gfx';
 const WEB_KEY = 'comingup-web';
 const GFX_SHEET = 'Gfx&Web';
-// the tab's name before it was renamed, still read while no tab has the new one
-const GFX_SHEET_OLD = 'Gfx';
 
 // at most this many upcoming shows are published, soonest first
 const MAX_SHOWS = 10;
@@ -35,8 +33,7 @@ function publishComingUp() {
 // the value. Numbers and checkboxes stay numbers and booleans; everything else, dates too, is the
 // text as displayed. Columns without a header and empty rows are left out.
 function readGfx() {
-  const ss = SpreadsheetApp.getActive();
-  const sheet = ss.getSheetByName(GFX_SHEET) || ss.getSheetByName(GFX_SHEET_OLD);
+  const sheet = SpreadsheetApp.getActive().getSheetByName(GFX_SHEET);
   if (!sheet) throw new Error(`There is no sheet named "${GFX_SHEET}"`);
   const range = sheet.getDataRange();
   const [, ...values] = range.getValues();

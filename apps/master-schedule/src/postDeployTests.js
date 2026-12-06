@@ -119,7 +119,6 @@ function runPostDeployTests() {
 
   check('Coming up: Gfx&Web tab (nothing published)', function () {
     const gfx = readGfx();
-    if (!SpreadsheetApp.getActive().getSheetByName(GFX_SHEET)) return { warn: 'the tab is still named "' + GFX_SHEET_OLD + '": rename it "' + GFX_SHEET + '"' };
     if (!gfx.length) return { warn: 'the Gfx&Web tab has no rows' };
     return gfx.length + ' rows, columns ' + Object.keys(gfx[0]).join(', ');
   });

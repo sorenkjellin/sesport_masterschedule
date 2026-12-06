@@ -20,12 +20,12 @@ const imageRow = (path, status) => ['id-' + path, path.split('/').pop(), '', '',
 const IMAGE_HEADERS = ['Drive file ID', 'Name', 'Drive modified', 'Size', 'Elmo path', 'Elmo URL',
   'Uploaded hash', 'Uploaded modified', 'Status'];
 
-function app({ kalender = [], images = [], headers = KALENDER_HEADERS, properties, gfx, gfxSheet = 'Gfx&Web', fetch } = {}) {
+function app({ kalender = [], images = [], headers = KALENDER_HEADERS, properties, gfx, fetch } = {}) {
   const sheets = [
     new FakeSheet('Kalender', [headers, ...kalender]),
     new FakeSheet('Elmo images', [IMAGE_HEADERS, ...images]),
   ];
-  if (gfx) sheets.push(new FakeSheet(gfxSheet, gfx));
+  if (gfx) sheets.push(new FakeSheet('Gfx&Web', gfx));
   return load(FILES, {
     spreadsheet: fakeSpreadsheet(sheets),
     properties: Object.assign({ ELMO_FOLDER: 'images' }, properties),
@@ -102,10 +102,6 @@ test('readGfx keeps numbers and booleans, and gives dates as displayed', () => {
 
 test('readGfx throws without a Gfx&Web tab', () => {
   assert.throws(() => app().readGfx(), /no sheet named "Gfx&Web"/);
-});
-
-test('readGfx still reads the tab by its old name, Gfx', () => {
-  assert.deepEqual(plain(app({ gfx: [['Titel'], ['Handboll']], gfxSheet: 'Gfx' }).readGfx()), [{ Titel: 'Handboll' }]);
 });
 
 test('publishComingUp also writes the Gfx&Web tab to comingup-gfx and comingup-web', () => {
