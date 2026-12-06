@@ -117,9 +117,10 @@ function runPostDeployTests() {
     return noImage ? { warn: detail + '; ' + noImage + ' without an image' } : detail;
   });
 
-  check('Coming up: Gfx tab (nothing published)', function () {
+  check('Coming up: Gfx&Web tab (nothing published)', function () {
     const gfx = readGfx();
-    if (!gfx.length) return { warn: 'the Gfx tab has no rows' };
+    if (!SpreadsheetApp.getActive().getSheetByName(GFX_SHEET)) return { warn: 'the tab is still named "' + GFX_SHEET_OLD + '": rename it "' + GFX_SHEET + '"' };
+    if (!gfx.length) return { warn: 'the Gfx&Web tab has no rows' };
     return gfx.length + ' rows, columns ' + Object.keys(gfx[0]).join(', ');
   });
 

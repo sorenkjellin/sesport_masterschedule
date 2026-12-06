@@ -65,11 +65,13 @@ On a row without a körschema:
       *Expect:* Slutar is emptied at once; picking a matching league fills it in again.
 - [ ] **Past midnight.** Börjar 23.00. *Expect:* the right time of day.
 
-## Data → Uppdatera data i coming-up-loopen: the Gfx tab
+## Data → Uppdatera data i coming-up-loopen: the Gfx&Web tab
 
-- [x] **Publish.** *Expect:* the message says "… shows published to coming up loop and to graphics",
-      and Cachearoo's `sesport/comingup-gfx` holds an array with one object per Gfx row, its keys the
-      Gfx headers.
+- [ ] **Publish.** *Expect:* the message says "… shows published to coming up loop, graphics and web",
+      and Cachearoo's `sesport/comingup-gfx` and `sesport/comingup-web` both hold the same array, one
+      object per Gfx&Web row, its keys the Gfx&Web headers.
+- [ ] **Rename the tab from Gfx to Gfx&Web.** *Expect:* publishing works before and after; after it,
+      the post-deploy check "Coming up: Gfx&Web tab" passes instead of warning about the old name.
 - [x] **Value types.** *Expect:* numbers as numbers (`3`, not `"3"`), checkboxes as `true`/`false`,
       dates as text exactly as shown in the sheet.
 - [x] **Empty rows and a column without a header** in Gfx. *Expect:* both are left out.

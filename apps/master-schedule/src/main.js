@@ -17,6 +17,9 @@
  *                                     soonest first, to Cachearoo
  *   Show coming up JSON               shows what Publish would write, without writing it
  *
+ * Publishing also writes the "Gfx&Web" tab, one object per row, to "comingup-gfx" (graphics) and
+ * "comingup-web" (the website's server) in the same bucket.
+ *
  * A show's image: its "Episode image", else its "Series image", else its genre's image, the file
  * Genre/<Genre>.png in the Drive folder (images/Genre/Handboll.png in Elmo for the genre
  * Handboll). Image cells take a path in the Elmo project or a full URL.

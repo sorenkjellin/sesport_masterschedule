@@ -20,12 +20,12 @@ const imageRow = (path, status) => ['id-' + path, path.split('/').pop(), '', '',
 const IMAGE_HEADERS = ['Drive file ID', 'Name', 'Drive modified', 'Size', 'Elmo path', 'Elmo URL',
   'Uploaded hash', 'Uploaded modified', 'Status'];
 
-function app({ kalender = [], images = [], headers = KALENDER_HEADERS, properties, gfx, fetch } = {}) {
+function app({ kalender = [], images = [], headers = KALENDER_HEADERS, properties, gfx, gfxSheet = 'Gfx&Web', fetch } = {}) {
   const sheets = [
     new FakeSheet('Kalender', [headers, ...kalender]),
     new FakeSheet('Elmo images', [IMAGE_HEADERS, ...images]),
   ];
-  if (gfx) sheets.push(new FakeSheet('Gfx', gfx));
+  if (gfx) sheets.push(new FakeSheet(gfxSheet, gfx));
   return load(FILES, {
     spreadsheet: fakeSpreadsheet(sheets),
     properties: Object.assign({ ELMO_FOLDER: 'images' }, properties),
@@ -71,7 +71,7 @@ test('readSchedule fails clearly when there is no Kalender sheet', () => {
   assert.throws(() => gas.readSchedule(), /There is no sheet named "Kalender"/);
 });
 
-// --- The Gfx tab ----------------------------------------------------------------------
+// --- The Gfx&Web tab ------------------------------------------------------------------
 
 test('readGfx gives one object per row, named by the headers, skipping empty rows and unnamed columns', () => {
   const gas = app({ gfx: [
@@ -100,11 +100,15 @@ test('readGfx keeps numbers and booleans, and gives dates as displayed', () => {
   assert.deepEqual(second, { Antal: 0, Live: false, Datum: 'text', Tom: '' });
 });
 
-test('readGfx throws without a Gfx tab', () => {
-  assert.throws(() => app().readGfx(), /no sheet named "Gfx"/);
+test('readGfx throws without a Gfx&Web tab', () => {
+  assert.throws(() => app().readGfx(), /no sheet named "Gfx&Web"/);
 });
 
-test('publishComingUp also writes the Gfx tab to comingup-gfx', () => {
+test('readGfx still reads the tab by its old name, Gfx', () => {
+  assert.deepEqual(plain(app({ gfx: [['Titel'], ['Handboll']], gfxSheet: 'Gfx' }).readGfx()), [{ Titel: 'Handboll' }]);
+});
+
+test('publishComingUp also writes the Gfx&Web tab to comingup-gfx and comingup-web', () => {
   const gas = app({
     gfx: [['Titel'], ['Handboll']],
     properties: { ELMO_CACHEAROO_URL: 'https://c.example', ELMO_KEY: 'k', ELMO_PROJECT: 'p' },
@@ -112,9 +116,13 @@ test('publishComingUp also writes the Gfx tab to comingup-gfx', () => {
   });
   gas.publishComingUp();
   const writes = gas.fakes.urlFetch.requests.filter((r) => r.options.method === 'put');
-  assert.deepEqual(writes.map((r) => r.url),
-    ['https://c.example/_data/sesport/comingup', 'https://c.example/_data/sesport/comingup-gfx']);
+  assert.deepEqual(writes.map((r) => r.url), [
+    'https://c.example/_data/sesport/comingup',
+    'https://c.example/_data/sesport/comingup-gfx',
+    'https://c.example/_data/sesport/comingup-web',
+  ]);
   assert.deepEqual(JSON.parse(writes[1].options.payload), [{ Titel: 'Handboll' }]);
+  assert.equal(writes[2].options.payload, writes[1].options.payload);
 });
 
 // --- buildComingUp ---------------------------------------------------------------------
@@ -339,7 +347,7 @@ function liveProject({ headers = LIVE_HEADERS, ids = [''], properties = {} } = {
       new FakeSheet('Kalender', [headers, upcoming]),
       new FakeSheet('Inställningar', [[], [], ['', new Date('2026-10-01T00:00:00Z')]]),
       new FakeSheet('Elmo images', [IMAGE_HEADERS, imageRow('images/Genre/Handboll.png', 'Up to date')]),
-      new FakeSheet('Gfx', [['Titel'], ['Handboll']]),
+      new FakeSheet('Gfx&Web', [['Titel'], ['Handboll']]),
     ]));
   const gas = load(FILES, {
     spreadsheet: ss,
@@ -367,7 +375,7 @@ test('runPostDeployTests passes on a correctly set up project and logs every che
   const failed = gas.fakes.logs.filter((l) => !l.startsWith('PASS'));
   assert.equal(summary, '13 passed, 0 warnings, 0 failed', failed.join('\n'));
   assert.ok(gas.fakes.logs.some((l) => /^PASS +Elmo: file listing +1 files in "p"/.test(l)));
-  assert.ok(gas.fakes.logs.some((l) => /^PASS +Coming up: Gfx tab \(nothing published\) +1 rows, columns Titel$/.test(l)));
+  assert.ok(gas.fakes.logs.some((l) => /^PASS +Coming up: Gfx&Web tab \(nothing published\) +1 rows, columns Titel$/.test(l)));
   assert.ok(gas.fakes.logs.some((l) => /^PASS +Triggers +handleEdit, checkProgramLengths; 2 of 20 triggers$/.test(l)));
 });
 

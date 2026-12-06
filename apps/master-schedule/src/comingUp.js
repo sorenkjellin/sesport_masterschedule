@@ -3,9 +3,13 @@
 
 const BUCKET = 'sesport';
 const KEY = 'comingup';
-// the Gfx tab is published as it is, one object per row, under this key
+// the Gfx&Web tab is published as it is, one object per row, under both keys: for the graphics
+// and for the website (whose server reads it; the public page never reaches Cachearoo)
 const GFX_KEY = 'comingup-gfx';
-const GFX_SHEET = 'Gfx';
+const WEB_KEY = 'comingup-web';
+const GFX_SHEET = 'Gfx&Web';
+// the tab's name before it was renamed, still read while no tab has the new one
+const GFX_SHEET_OLD = 'Gfx';
 
 // at most this many upcoming shows are published, soonest first
 const MAX_SHOWS = 10;
@@ -14,7 +18,7 @@ const MAX_SHOWS = 10;
 const GENRE_FOLDER = 'Genre';
 const GENRE_EXT = '.png';
 
-// Writes the schedule, and the Gfx tab, to Cachearoo.
+// Writes the schedule, and the Gfx&Web tab for the graphics and for the website, to Cachearoo.
 function publishComingUp() {
   const base = requiredProperty_('ELMO_CACHEAROO_URL');
   const apiKey = requiredProperty_('ELMO_KEY');
@@ -23,14 +27,16 @@ function publishComingUp() {
   const gfx = readGfx();
   cachearooWrite_(base, apiKey, BUCKET, KEY, value);
   cachearooWrite_(base, apiKey, BUCKET, GFX_KEY, gfx);
-  toast_(`${value.shows.length} shows published to coming up loop and to graphics`, 'Elmo');
+  cachearooWrite_(base, apiKey, BUCKET, WEB_KEY, gfx);
+  toast_(`${value.shows.length} shows published to coming up loop, graphics and web`, 'Elmo');
 }
 
-// The Gfx tab as an array with one object per row: each column's header is the name and the cell
+// The Gfx&Web tab as an array with one object per row: each column's header is the name and the cell
 // the value. Numbers and checkboxes stay numbers and booleans; everything else, dates too, is the
 // text as displayed. Columns without a header and empty rows are left out.
 function readGfx() {
-  const sheet = SpreadsheetApp.getActive().getSheetByName(GFX_SHEET);
+  const ss = SpreadsheetApp.getActive();
+  const sheet = ss.getSheetByName(GFX_SHEET) || ss.getSheetByName(GFX_SHEET_OLD);
   if (!sheet) throw new Error(`There is no sheet named "${GFX_SHEET}"`);
   const range = sheet.getDataRange();
   const [, ...values] = range.getValues();
