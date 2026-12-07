@@ -1,6 +1,6 @@
 # Reading the seSport schedule from Cachearoo (comingup-web)
 
-6 December 2026
+7 December 2026
 
 ## Overview
 
@@ -28,7 +28,7 @@ A leaked playout key lets someone read the schedule, other Cachearoo data and pr
 
 ## Getting the key and the address
 
-The seSport team creates the key in Elmo and hands it over together with the Cachearoo address. The web developer doesn't need an Elmo login.
+The seSport team creates the key in Elmo and hands it over. The web developer doesn't need an Elmo login. The Cachearoo address isn't secret: it is in the table below.
 
 **Creating the key** (an Elmo admin or creator):
 
@@ -36,11 +36,11 @@ The seSport team creates the key in Elmo and hands it over together with the Cac
 2. Add a key and name it after its one use, with the month: for example `website-comingup 2026-12`. One key per consumer, so each can be revoked alone.
 3. Press **Copy URL** on the new key. The copied client URL ends in `key=<value>`: the value after `key=` (up to any `&`) is the key.
 
-**Handing it over:** the key and the Cachearoo base URL go to the web developer through a password manager share or a one-time secret link. Never by email, chat, a ticket or a file in a repository, where it stays readable long after the handover.
+**Handing it over:** the key goes to the web developer through a password manager share or a one-time secret link. Never by email, chat, a ticket or a file in a repository, where it stays readable long after the handover.
 
 | What | Value |
 | --- | --- |
-| Cachearoo base URL | `https://cachearoo.<environment>.sesame-streams.com`, given at handover |
+| Cachearoo base URL | `https://cachearoo.sesport.sesame-streams.com` |
 | Bucket | `sesport` |
 | Key | `comingup-web` |
 | Credential | the playout key, sent as the `x-api-key` header |
@@ -60,11 +60,20 @@ The key lives only in the web server's runtime configuration, and only server-si
 One HTTPS request returns the whole schedule:
 
 ```
-GET <CACHEAROO_URL>/_data/sesport/comingup-web
+GET https://cachearoo.sesport.sesame-streams.com/_data/sesport/comingup-web
 x-api-key: <CACHEAROO_KEY>
 ```
 
 The response body is the stored JSON as it is, an array of shows (see Data format), with no wrapper around it.
+
+Cachearoo also accepts the key in the URL, as `?apiKey=<CACHEAROO_KEY>`. That is handy for a quick look in a browser while developing, but the server should send the header: URLs end up in logs, proxies and browser history.
+
+To check the key from a terminal (it prints the first show):
+
+```
+curl -s -H "x-api-key: $CACHEAROO_KEY" \
+  https://cachearoo.sesport.sesame-streams.com/_data/sesport/comingup-web | head -c 600
+```
 
 | Status | Meaning | What the server does |
 | --- | --- | --- |
@@ -113,7 +122,7 @@ setInterval(refresh, 60_000);
 Polling every minute is enough for a schedule page. If the server should update the moment someone publishes, it can subscribe to the key over a WebSocket instead, with the same playout key:
 
 ```
-wss://ws.cachearoo.<environment>.sesame-streams.com/?apiKey=<CACHEAROO_KEY>
+wss://ws.cachearoo.sesport.sesame-streams.com/?apiKey=<CACHEAROO_KEY>
 ```
 
 Stinky's client library `@stinkycomputing/cachearoo` handles that connection and reconnects on its own:
@@ -122,7 +131,7 @@ Stinky's client library `@stinkycomputing/cachearoo` handles that connection and
 import { Cachearoo } from '@stinkycomputing/cachearoo';
 
 const cachearoo = new Cachearoo({
-  host: 'cachearoo.<environment>.sesame-streams.com',  // from CACHEAROO_URL, without https://
+  host: 'cachearoo.sesport.sesame-streams.com',  // CACHEAROO_URL without https://
   port: 443, secure: true, wsSubDomain: 'ws',
   apiKey: process.env.CACHEAROO_KEY,
 });
@@ -141,25 +150,22 @@ The value is a JSON array with one object per row of the Gfx&Web tab, in the tab
 - **Everything else, dates and times too,** comes as text exactly as the sheet displays it.
 - **Empty rows and columns without a header** are left out.
 
-The columns on 6 December 2026:
+The columns on 7 December 2026, with values as read from Cachearoo:
 
-| Key | Holds |
-| --- | --- |
-| `date` | the show's date |
-| `start` | its start time |
-| `genre` | its genre (sport) |
-| `seriesName` | the series name |
-| `episodeName` | the episode name |
-| `isLive` | live or rerun |
-| `seriesImage` | the series image |
-| `episodeImage` | the episode image |
+| Key | Holds | Example |
+| --- | --- | --- |
+| `date` | the show's date, year-month-day | `"2026-12-05"` |
+| `start` | its start time, hours:minutes, Swedish time | `"12:50"` |
+| `genre` | its sport | `"Futsal"` |
+| `seriesName` | the series name | `"Svenska Futsalligan"` |
+| `episodeName` | the episode name | `"FC Kalmar - Söder FK"` |
+| `isLive` | `true` for a live broadcast, `false` for a rerun | `true` |
+| `seriesImage` | the series image: a full image URL, or `""` when there is none | `"https://cdn.sesport.sesame-streams.com/6660…fdfc"` |
+| `episodeImage` | the episode image, the same way | `""` |
+
+`date` and `start` carry no time zone: they are Swedish local time (CET/CEST). Image URLs point to Elmo's CDN and are served without a key.
 
 The columns are whatever the tab's headers say, so they change when someone edits the tab. The website should skip unknown keys and cope with missing ones. Changes to headers are agreed with the web developer first.
-
-Open questions to settle with the seSport team:
-
-- [ ] The exact format of `date` and `start`, and their time zone (the schedule runs on Swedish time).
-- [ ] What `isLive` holds (a checkbox gives `true`/`false`), and what the image columns hold (a full URL or a path in Elmo) and whether the website may show those images directly.
 
 ## Rotating and revoking the key
 
@@ -185,9 +191,8 @@ The key can only read, so a leak exposes data but can't change the schedule or w
 **seSport team**
 
 - [ ] A playout key named for the website exists in Access Keys; no service key was handed out.
-- [ ] The key and the Cachearoo base URL were sent through a password manager or a one-time link.
+- [ ] The key was sent through a password manager or a one-time link.
 - [ ] Someone has published from the schedule since the Gfx&Web tab was set up, so `comingup-web` exists.
-- [ ] The open questions under Data format are answered.
 
 **Web developer**
 
