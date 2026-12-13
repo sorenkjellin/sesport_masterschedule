@@ -1475,6 +1475,22 @@ test('Video Assets: Intention and the delivery\'s metadata in I-P; the probe res
   assert.equal(rows[1][3], '4096', 'Size stays');
   assert.equal(sheet.notes.get('1,1'), 'Duration: 0:01:35\nFrame rate: 50\nCodec: H.264 Main\nProbed: 2026-12-05 15:00');
   assert.equal(sheet.notes.get('2,1') || '', '', 'not probed: no note');
+  assert.equal(sheet.notes.get('1,15') || '', '', 'a one-line description: no note');
+});
+
+test('Video Assets: a description of several lines shows its first line, with all of it as the note', () => {
+  const p = actionProject();
+  const editorial = p.sub('PRODVIDEO', 'Editorial');
+  const full = '\nHela matchen.  \r\nAndra halvlek från 47:00.\n\nKlippt av Emil.';
+  editorial.files.push(fakeFile({ id: 'vd', name: 'delivered.mp4', mimeType: 'video/mp4', description: full,
+    properties: Object.assign({ 'sesport.intention': 'Editorial stories' }, DELIVERED) }, editorial));
+  p.gas.listDriveVideos();
+  const sheet = p.ss.getSheetByName('Video Assets');
+  assert.equal(plain(sheet.data)[1][15], 'Hela matchen.');
+  assert.equal(sheet.notes.get('1,15'), full.trim());
+  editorial.files.length = 0; // the clip leaves production: its row and the note go
+  p.gas.listDriveVideos();
+  assert.equal(sheet.notes.get('1,15') || '', '');
 });
 
 test('a move whose results cannot be stored does not happen; the choice is undone', () => {

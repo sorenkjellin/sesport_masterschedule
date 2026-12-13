@@ -73,10 +73,23 @@ function listDriveVideos() {
   writeLinkedCells_(sheet, 2, 3, found.map(function (f) { return { text: f.modified, url: driveFileUrl_(f.id) }; }));
   // G: the Action dropdown, empty (the old checkboxes go); H: each video's Recipient status.
   writeKeptColumns_(sheet, ACTION_COL, 2, found.map(function (f) { return ['', statusOf(f.id)]; }), lastRow, { text: [1] });
-  // I-P: the intention and the delivery's metadata, as text.
-  writeKeptColumns_(sheet, ACTION_COL + 2, VIDEO_DELIVERY_HEADERS.length, found.map(function (f) {
+  // I-P: the intention and the delivery's metadata, as text. Description shows its first line only,
+  // so a row keeps its height; one cut short carries all of it as the cell's note.
+  const delivery = found.map(function (f) {
     return [((details[f.id] || {}).properties || {})[INTENTION_PROPERTY] || ''].concat(deliveryCells_(details[f.id]));
-  }), lastRow, { text: VIDEO_DELIVERY_HEADERS.map(function (h, i) { return i; }) });
+  });
+  const descriptionAt = VIDEO_DELIVERY_HEADERS.indexOf('Description');
+  const descriptions = delivery.map(function (row) { return String(row[descriptionAt] || ''); });
+  delivery.forEach(function (row, i) { row[descriptionAt] = firstLine_(descriptions[i]); });
+  writeKeptColumns_(sheet, ACTION_COL + 2, VIDEO_DELIVERY_HEADERS.length, delivery, lastRow,
+    { text: VIDEO_DELIVERY_HEADERS.map(function (h, i) { return i; }) });
+  const descriptionCol = ACTION_COL + 2 + descriptionAt;
+  if (found.length) {
+    sheet.getRange(2, descriptionCol, found.length, 1).setNotes(descriptions.map(function (d, i) {
+      return [d.trim() === delivery[i][descriptionAt] ? '' : d.trim()];
+    }));
+  }
+  if (lastRow > found.length + 1) sheet.getRange(found.length + 2, descriptionCol, lastRow - found.length - 1, 1).clearNote();
   setVideoActionDropdowns_(sheet, found.length, lastRow);
   // The name's note: the stored probe results, a line each.
   if (found.length) sheet.getRange(2, 2, found.length, 1).setNotes(found.map(function (f) { return [technicalNote_(stored[f.id])]; }));
@@ -91,6 +104,11 @@ function listDriveVideos() {
   }
   if (lastRow > found.length + 1) sheet.getRange(found.length + 2, pathCol, lastRow - found.length - 1, 1).setFontColor(null);
   toast_('Listade ' + found.length + ' videor från Drive', 'Video');
+}
+
+/** A text's first line that is not empty, trimmed ('' for none): what a one-line cell shows. */
+function firstLine_(text) {
+  return String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean)[0] || '';
 }
 
 /**
