@@ -234,8 +234,14 @@ function rightsText_(p) {
   const from = p['sesport.rightsFrom'] || '';
   const to = p['sesport.rightsTo'] || '';
   if (!territories && !platforms && !from && !to) return 'All';
-  const dates = from && to ? `${from} – ${to}` : from ? `from ${from}` : to ? `until ${to}` : 'no time limit';
-  return [territories || 'all territories', platforms || 'all platforms', dates].join(' · ');
+  return [territories || 'all territories', platforms || 'all platforms', rightsDates_(p)].join(' · ');
+}
+
+/** Only the dates of a delivered file's rights: "2026-12-05 – 2027-05-31", "from …", "until …" or "no time limit". */
+function rightsDates_(p) {
+  const from = p['sesport.rightsFrom'] || '';
+  const to = p['sesport.rightsTo'] || '';
+  return from && to ? `${from} – ${to}` : from ? `from ${from}` : to ? `until ${to}` : 'no time limit';
 }
 
 /**

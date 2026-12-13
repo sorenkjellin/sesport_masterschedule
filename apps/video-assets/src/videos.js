@@ -73,23 +73,21 @@ function listDriveVideos() {
   writeLinkedCells_(sheet, 2, 3, found.map(function (f) { return { text: f.modified, url: driveFileUrl_(f.id) }; }));
   // G: the Action dropdown, empty (the old checkboxes go); H: each video's Recipient status.
   writeKeptColumns_(sheet, ACTION_COL, 2, found.map(function (f) { return ['', statusOf(f.id)]; }), lastRow, { text: [1] });
-  // I-P: the intention and the delivery's metadata, as text. Description shows its first line only,
-  // so a row keeps its height; one cut short carries all of it as the cell's note.
+  // I-P: the intention and the delivery's metadata, as text, kept short so each row stays one line
+  // (shortDeliveryCells_); a cell cut short carries the whole value as its note.
+  const width = VIDEO_DELIVERY_HEADERS.length;
   const delivery = found.map(function (f) {
-    return [((details[f.id] || {}).properties || {})[INTENTION_PROPERTY] || ''].concat(deliveryCells_(details[f.id]));
+    const full = [((details[f.id] || {}).properties || {})[INTENTION_PROPERTY] || ''].concat(deliveryCells_(details[f.id]));
+    return { full: full, shown: shortDeliveryCells_(full, (details[f.id] || {}).properties || {}) };
   });
-  const descriptionAt = VIDEO_DELIVERY_HEADERS.indexOf('Description');
-  const descriptions = delivery.map(function (row) { return String(row[descriptionAt] || ''); });
-  delivery.forEach(function (row, i) { row[descriptionAt] = firstLine_(descriptions[i]); });
-  writeKeptColumns_(sheet, ACTION_COL + 2, VIDEO_DELIVERY_HEADERS.length, delivery, lastRow,
+  writeKeptColumns_(sheet, ACTION_COL + 2, width, delivery.map(function (d) { return d.shown; }), lastRow,
     { text: VIDEO_DELIVERY_HEADERS.map(function (h, i) { return i; }) });
-  const descriptionCol = ACTION_COL + 2 + descriptionAt;
   if (found.length) {
-    sheet.getRange(2, descriptionCol, found.length, 1).setNotes(descriptions.map(function (d, i) {
-      return [d.trim() === delivery[i][descriptionAt] ? '' : d.trim()];
+    sheet.getRange(2, ACTION_COL + 2, found.length, width).setNotes(delivery.map(function (d) {
+      return d.full.map(function (v, c) { const all = String(v || '').trim(); return all && all !== d.shown[c] ? all : ''; });
     }));
   }
-  if (lastRow > found.length + 1) sheet.getRange(found.length + 2, descriptionCol, lastRow - found.length - 1, 1).clearNote();
+  if (lastRow > found.length + 1) sheet.getRange(found.length + 2, ACTION_COL + 2, lastRow - found.length - 1, width).clearNote();
   setVideoActionDropdowns_(sheet, found.length, lastRow);
   // The name's note: the stored probe results, a line each.
   if (found.length) sheet.getRange(2, 2, found.length, 1).setNotes(found.map(function (f) { return [technicalNote_(stored[f.id])]; }));
@@ -104,6 +102,28 @@ function listDriveVideos() {
   }
   if (lastRow > found.length + 1) sheet.getRange(found.length + 2, pathCol, lastRow - found.length - 1, 1).setFontColor(null);
   toast_('Listade ' + found.length + ' videor från Drive', 'Video');
+}
+
+const SHORT_TITLE_LENGTH = 15;
+
+/**
+ * What Video Assets shows of a clip's I-P values (full: Intention, then DELIVERY_FIELDS' values;
+ * properties: its Drive properties): Title its first 15 characters and "...", Rights only its
+ * dates, Description its first line. The rest as they are.
+ */
+function shortDeliveryCells_(full, properties) {
+  const shown = full.map(function (v) { return String(v == null ? '' : v); });
+  const at = function (h) { return VIDEO_DELIVERY_HEADERS.indexOf(h); };
+  shown[at('Title')] = shortText_(shown[at('Title')], SHORT_TITLE_LENGTH);
+  if (properties['sesport.delivery']) shown[at('Rights')] = rightsDates_(properties);
+  shown[at('Description')] = firstLine_(shown[at('Description')]);
+  return shown;
+}
+
+/** text trimmed, and if longer than max characters, its first max and "...". */
+function shortText_(text, max) {
+  const chars = Array.from(String(text || '').trim()); // whole characters, also outside the BMP
+  return chars.length > max ? chars.slice(0, max).join('').trimEnd() + '...' : chars.join('');
 }
 
 /** A text's first line that is not empty, trimmed ('' for none): what a one-line cell shows. */

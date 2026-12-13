@@ -100,6 +100,12 @@ Each clip is validated against the profile of its Intention (column D) only (sin
       starting with "/": "/" for a file directly in the Video (or Images) folder, "/Editorial" for one
       in a subfolder. Rows are still grouped by folder.
 
+- [ ] **95. Title and Rights kept short in Video Assets.** Video → Lista videor i Google Drive with a
+      delivered clip in production whose title is longer than 15 characters. *Expect:* Title (K)
+      shows its first 15 characters and "...", with the whole title as the cell's note (a title of 15
+      or fewer has no note); Rights (N) shows only the dates ("2026-12-13 – 2027-06-30"), with the
+      whole rights (territories · platforms · dates) as the note.
+
 - [ ] **22. A clip put straight into a production folder,** then Video → Lista videor. *Expect:*
       its Path dark grey.
 - [ ] **23. Video → Analysera videor utan metadata,** with Video Assets open. *Expect:* the grey

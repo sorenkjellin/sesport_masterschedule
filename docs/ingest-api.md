@@ -63,8 +63,9 @@ with the Action column, is not in the log: its review stays `pending`.
 
 **In Video Assets** (production), a clip's Intention and its delivery's metadata are columns I–P
 (Intention, Supplier, Title, Sport, League, Rights, Editor, Description), and its probe results the
-note on its name, a line each (apps/video-assets/src/videos.js). Description shows its first line
-only, so rows keep their height; one of several lines has all of it as the cell's note.
+note on its name, a line each (apps/video-assets/src/videos.js). Each row stays one line: Title shows its
+first 15 characters and "...", Rights only its dates, Description its first line; a cell cut short
+has the whole value as its note.
 
 **Keys.** Each supplier has a key. Only its SHA-256 is stored, in the Secret Manager secret
 `ingest-suppliers`, which Cloud Run mounts as a file. A supplier sees only its own deliveries.

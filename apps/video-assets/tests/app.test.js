@@ -1490,8 +1490,8 @@ test('Video Assets: Intention and the delivery\'s metadata in I-P; the probe res
   const rows = plain(sheet.data);
   assert.deepEqual(rows[0], VIDEO_HEADERS);
   assert.deepEqual(rows.slice(1).map((r) => [r[1], r[5], ...r.slice(8)]), [
-    ['delivered.mp4', 95 / 86400, 'Editorial stories', 'Sportway', 'Morgondagens Stjärnor 2026', 'Fotboll', 'Fotbollsettan',
-      'SE, NO · linear, streaming · 2026-12-05 – 2027-05-31', 'Emil Persson', 'Hela matchen.'],
+    ['delivered.mp4', 95 / 86400, 'Editorial stories', 'Sportway', 'Morgondagens St...', 'Fotboll', 'Fotbollsettan',
+      '2026-12-05 – 2027-05-31', 'Emil Persson', 'Hela matchen.'],
     ['hand.mov', 2 / 86400, 'Graphics', '', '', '', '', '', '', ''],
   ]);
   assert.equal(rows[1][3], '4096', 'Size stays');
@@ -1499,6 +1499,29 @@ test('Video Assets: Intention and the delivery\'s metadata in I-P; the probe res
   assert.equal(sheet.notes.get('1,1'), 'Duration: 0:01:35\nFrame rate: 50\nCodec: H.264 Main\nProbed: 2026-12-05 15:00');
   assert.equal(sheet.notes.get('2,1') || '', '', 'not probed: no note');
   assert.equal(sheet.notes.get('1,15') || '', '', 'a one-line description: no note');
+  assert.equal(sheet.notes.get('1,10'), 'Morgondagens Stjärnor 2026', 'Title: the first 15 characters, all of it in the note');
+  assert.equal(sheet.notes.get('1,13'), 'SE, NO · linear, streaming · 2026-12-05 – 2027-05-31', 'Rights: the dates, all of it in the note');
+  ['1,8', '1,9', '1,11', '1,12', '1,14', '2,10', '2,13'].forEach((k) => assert.equal(sheet.notes.get(k) || '', '', `no note at ${k}`));
+});
+
+test('Video Assets: a title of 15 characters or less is shown whole; rights without dates say so', () => {
+  const p = actionProject();
+  const editorial = p.sub('PRODVIDEO', 'Editorial');
+  editorial.files.push(fakeFile({ id: 'vd', name: 'delivered.mp4', mimeType: 'video/mp4',
+    properties: Object.assign({}, DELIVERED, { 'sesport.title': 'Exakt femton t.', 'sesport.territories': '',
+      'sesport.platforms': '', 'sesport.rightsFrom': '', 'sesport.rightsTo': '' }) }, editorial));
+  p.gas.listDriveVideos();
+  const sheet = p.ss.getSheetByName('Video Assets');
+  const row = plain(sheet.data)[1];
+  assert.deepEqual([row[10], row[13]], ['Exakt femton t.', 'no time limit']);
+  assert.equal(sheet.notes.get('1,10') || '', '', 'not cut short: no note');
+  assert.equal(sheet.notes.get('1,13'), 'All');
+  const gas = p.gas;
+  assert.equal(gas.shortText_('Åre – Östersund i kväll 🎬', 15), 'Åre – Östersund...');
+  assert.equal(gas.shortText_('Fjorton tecken', 15), 'Fjorton tecken');
+  assert.equal(gas.shortText_('Ett två tre fyr fem', 15), 'Ett två tre fyr...');
+  assert.equal(gas.rightsDates_({ 'sesport.rightsFrom': '2026-12-05' }), 'from 2026-12-05');
+  assert.equal(gas.rightsDates_({ 'sesport.rightsTo': '2027-05-31' }), 'until 2027-05-31');
 });
 
 test('Video Assets: a description of several lines shows its first line, with all of it as the note', () => {
