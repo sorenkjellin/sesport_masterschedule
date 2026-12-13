@@ -197,8 +197,13 @@ also reads the sports and intentions, which proves the two spreadsheet shares:
 SESPORT_INGEST_KEY="$(cat ~/ingest-key-Sportway.txt)" scripts/check-ingest-api.sh
 ```
 
-**Later, before Sportway uses it:** `ingest.sesport.tv` through a load balancer, with a DNS record
-(docs/ingest-api-plan.md).
+**The public address, `https://ingest.sesport.tv`:** `scripts/setup-ingest-domain.sh` puts the
+service behind a global external Application Load Balancer (fixed IP address `ingest-api-ip`, a
+Google-managed certificate, about $18 a month; the clips go straight to Cloud Storage and never pass
+through it). sesport.tv's DNS is at Loopia: the subdomain `ingest` has an A record to that address
+and no AAAA (its own subdomain overrides Loopia's `*` wildcard). `scripts/setup-ingest-domain.sh
+status` shows what DNS answers and the certificate's state; the certificate is issued once DNS
+points at the load balancer. Pub/Sub and the sweep schedule keep calling the run.app address.
 
 ## When something goes wrong
 
