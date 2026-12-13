@@ -1,42 +1,15 @@
-# Reading the seSport schedule from Cachearoo (comingup-web)
-
-7 December 2026
+# Reading the seSport schedule from Cachearoo
 
 ## Overview
 
-The website's server reads the seSport schedule from one Cachearoo key, `sesport/comingup-web`, with a read-only key of its own, and builds the public page from it. Browsers never talk to Cachearoo: neither the key nor the Cachearoo address ever reaches a visitor.
+The website's server should read the seSport schedule from one Cachearoo key, `sesport/comingup-web`, with a read-only key of its own, and build the public page from it. Browsers must never talk to Cachearoo: neither the key nor the Cachearoo address must ever reach a visitor.
 
-- **What the key holds:** the upcoming shows, exactly as listed on the "Gfx&Web" tab of the seSport master schedule. The same content also goes to the on-air graphics.
-- **Who writes it:** the master schedule's Apps Script, when someone chooses *Data → Uppdatera data i coming-up-loopen*. It updates `comingup`, `comingup-gfx` and `comingup-web` together.
-- **How often it changes:** only when someone publishes from the schedule. Nothing changes it on a timer.
-- **What the web server does:** reads the key on a schedule, keeps the last good copy, and renders the page from that copy.
-
-## Credential: a read-only playout key
-
-The web server uses an Elmo **playout key**, created for the website alone. A playout key can read and subscribe to Cachearoo data, but it can never write. That is all the website needs.
-
-|  | Playout key (use this) | Service key (don't) |
-| --- | --- | --- |
-| Read Cachearoo data | Yes | Yes |
-| Write or delete Cachearoo data | No | Yes |
-| Read files in Elmo projects | Yes | Yes |
-| Change files, manage keys, take graphics on air | No | Yes |
-| Open Elmo's playout client (see what is on air) | Yes | No |
-| Value visible later in Elmo's Access Keys page | Yes | No, shown once |
-
-A leaked playout key lets someone read the schedule, other Cachearoo data and project files, and watch the on-air graphics. A leaked service key would let them change what goes on air. So the website never gets a service key, even though one would work.
+- **Who writes it:** the master schedule's Apps Script writes the key.
+- **How often it changes:** only when someone publishes from the schedule. This web key updates with the same trigger as the coming-up loop and the data for TV graphics. Nothing changes it on a timer.
+- **How to refresh:** the web server refreshes from its own timer, with the push API available as an additional option.
+- **What the web server should do:** read the key on a schedule, keep the last good copy, and render the page from that copy.
 
 ## Getting the key and the address
-
-The seSport team creates the key in Elmo and hands it over. The web developer doesn't need an Elmo login. The Cachearoo address isn't secret: it is in the table below.
-
-**Creating the key** (an Elmo admin or creator):
-
-1. In the Elmo editor, open **Access Keys** and go to **Playout Keys**.
-2. Add a key and name it after its one use, with the month: for example `website-comingup 2026-12`. One key per consumer, so each can be revoked alone.
-3. Press **Copy URL** on the new key. The copied client URL ends in `key=<value>`: the value after `key=` (up to any `&`) is the key.
-
-**Handing it over:** the key goes to the web developer through a password manager share or a one-time secret link. Never by email, chat, a ticket or a file in a repository, where it stays readable long after the handover.
 
 | What | Value |
 | --- | --- |
@@ -66,8 +39,6 @@ x-api-key: <CACHEAROO_KEY>
 
 The response body is the stored JSON as it is, an array of shows (see Data format), with no wrapper around it.
 
-Cachearoo also accepts the key in the URL, as `?apiKey=<CACHEAROO_KEY>`. That is handy for a quick look in a browser while developing, but the server should send the header: URLs end up in logs, proxies and browser history.
-
 To check the key from a terminal (it prints the first show):
 
 ```
@@ -82,9 +53,11 @@ curl -s -H "x-api-key: $CACHEAROO_KEY" \
 | 404 | Nothing published yet | Keep the cached copy; show an empty schedule if there is none |
 | Other, or no answer | Cachearoo unavailable | Keep the cached copy; retry next round |
 
-**Fetch on a schedule, not per visitor.** Read the key every 1 to 5 minutes and serve every page from the cached copy. Visitor traffic then never reaches Cachearoo, and the page keeps showing the last good schedule while Cachearoo is unavailable.
+**Fetch on a schedule, not per visitor.** Read the key every 1 to 5 minutes and serve every page from the cached copy. Visitor traffic must not reach Cachearoo, and the page will keep showing the last good schedule while Cachearoo is unavailable.
 
-**Escape everything on output.** Titles and other texts are typed into a spreadsheet by many people. Render them as text, never as HTML.
+For direct updates see Push API below.
+
+**Escape everything on output.** Titles and other texts should be rendered as text, never as HTML.
 
 Example in Node.js 18 or later (no libraries):
 
@@ -117,7 +90,7 @@ setInterval(refresh, 60_000);
 // Page handlers read `schedule` and escape every value they print.
 ```
 
-## Live updates (optional)
+## Push API (optional)
 
 Polling every minute is enough for a schedule page. If the server should update the moment someone publishes, it can subscribe to the key over a WebSocket instead, with the same playout key:
 
@@ -144,7 +117,7 @@ The WebSocket needs Node.js 22 or later. Keep the minute-by-minute HTTP read run
 
 ## Data format
 
-The value is a JSON array with one object per row of the Gfx&Web tab, in the tab's order. Each object's keys are the tab's column headers.
+The value is a JSON array with one object per show, in schedule order. Each object's keys are the column names below.
 
 - **Numbers and checkboxes** come as JSON numbers and booleans (`3`, `true`).
 - **Everything else, dates and times too,** comes as text exactly as the sheet displays it.
@@ -165,7 +138,9 @@ The columns on 7 December 2026, with values as read from Cachearoo:
 
 `date` and `start` carry no time zone: they are Swedish local time (CET/CEST). Image URLs point to Elmo's CDN and are served without a key.
 
-The columns are whatever the tab's headers say, so they change when someone edits the tab. The website should skip unknown keys and cope with missing ones. Changes to headers are agreed with the web developer first.
+The response will always contain a `seriesImage`; however, it is expected that the `episodeImage` is used if it exists.
+
+The website should skip unknown keys and cope with missing ones. Changes to headers are agreed with the web developer first.
 
 ## Rotating and revoking the key
 
@@ -173,7 +148,7 @@ A key works until someone deletes it in Elmo's Access Keys page; it has no expir
 
 **Planned rotation** (no downtime):
 
-1. The seSport team creates a new playout key, named with the new month, and hands it over as before.
+1. The seSport team creates a new playout key, named with the new month, and hands it over.
 2. The web developer puts the new key in the server's secret store and redeploys or restarts.
 3. Both check that the page still updates after the next publish from the schedule.
 4. The seSport team deletes the old key in Access Keys.
@@ -190,9 +165,9 @@ The key can only read, so a leak exposes data but can't change the schedule or w
 
 **seSport team**
 
-- [ ] A playout key named for the website exists in Access Keys; no service key was handed out.
+- [x] A playout key named for the website exists in Access Keys; no service key was handed out.
 - [ ] The key was sent through a password manager or a one-time link.
-- [ ] Someone has published from the schedule since the Gfx&Web tab was set up, so `comingup-web` exists.
+- [x] Someone has published from the schedule so `comingup-web` exists.
 
 **Web developer**
 
