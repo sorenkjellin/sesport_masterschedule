@@ -1,11 +1,9 @@
 openapi: 3.1.0
 info:
   title: seSPORT video delivery API
-  version: 1.0.0-draft
+  version: 1.0.0
   summary: Deliver video clips with metadata to seSPORT, and follow how each one is doing.
   description: |
-    DRAFT for review by suppliers. Nothing here is live yet, and details may change after your feedback.
-
     A delivery has three steps:
 
     1. `POST /v1/deliveries` announces the clip and its metadata. The answer has an upload address.
@@ -17,7 +15,7 @@ info:
     See supplier-guide.md for a walkthrough with curl examples.
 servers:
   - url: https://ingest.sesport.tv
-    description: Not live yet. Files are uploaded to storage.googleapis.com (the uploadUrl), so allow both hosts.
+    description: Files are uploaded to storage.googleapis.com (the uploadUrl), so allow both hosts.
 security:
   - supplierKey: []
 
@@ -71,7 +69,7 @@ paths:
                   intentions:
                     type: array
                     items: { type: string }
-                    example: [Graphics with alpha, 'Titles, Bumpers, Promos, Commercials', Editorial stories]
+                    example: [Graphics with alpha, 'Titles, Promos, Commercials', Editorial stories]
         '401': { $ref: '#/components/responses/Unauthorized' }
 
   /v1/deliveries:

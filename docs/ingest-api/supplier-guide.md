@@ -1,7 +1,7 @@
 # Deliver video to seSPORT: a guide for suppliers
 
-**Draft for review, December 2026. Nothing here is live yet.** The exact API is in `openapi.yaml`,
-which loads into Swagger UI, Postman or Insomnia.
+**Version 1.0, December 2026.** The exact API is in `openapi.yaml`, which loads into Swagger UI,
+Postman or Insomnia.
 
 ## In short
 
@@ -15,7 +15,7 @@ Everything is HTTPS with JSON. Times are UTC (ISO 8601); dates are `YYYY-MM-DD`.
 
 ## What you get from us
 
-- **The address** of the API: `https://ingest.sesport.tv` (not live yet).
+- **The address** of the API: `https://ingest.sesport.tv`.
 - **Your key**, sent as `Authorization: Bearer <key>` with every request. Keep it secret. If it
   leaks, tell us and we will replace it.
 - **A callback secret**, only if you want callbacks (see "Callbacks").
@@ -44,7 +44,7 @@ curl -s -H "Authorization: Bearer $KEY" $API/v1/intentions
 
 ```json
 { "sports": [ { "name": "Fotboll", "leagues": ["Fotbollsettan", "Elitettan"] } ] }
-{ "intentions": ["Graphics with alpha", "Titles, Bumpers, Promos, Commercials", "Editorial stories"] }
+{ "intentions": ["Graphics with alpha", "Titles, Promos, Commercials", "Editorial stories"] }
 ```
 
 Then announce each clip:
@@ -233,10 +233,10 @@ against the profile of the intention it was delivered with. Profiles may be adde
 deleted; `/v1/intentions` always lists the current ones. At the date of this document the video
 profile list looks as follows:
 
-| Profile name | Max duration | Frame rate | Width | Height | Codec | Min Mbit | Max Mbit | Scan | Bit depth | Alpha | Audio |
+| Intention | Max dur | Frm rate | Wdt | Hgt | Codec | Min Mbit | Max Mbit | Scan | Bit dpth | Alpha | Audio |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Graphics with alpha | 0:00:30 | 50 | 1920 | 1080 | ProRes 4444 | 450 | 700 | Progressive | 8/10/12 | Yes | none / stereo (2ch) |
-| Titles, Bumpers, Promos, Commercials | 0:01:30 | 50 | 1920 | 1080 | ProRes 422 | 70 | 260 | Progressive | 8/10 | No | none / stereo (2ch) |
+| Titles, Promos, Commercials | 0:01:30 | 50 | 1920 | 1080 | ProRes 422 | 70 | 260 | Progressive | 8/10 | No | stereo (2ch) |
 | Editorial stories | 2:00:00 | 50 | 1920 | 1080 | H.264\*/H.265\* | 12 | 40 | Progressive | 8/10 | No | stereo (2ch) |
 
 ## Callbacks
