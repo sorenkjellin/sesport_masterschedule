@@ -70,7 +70,7 @@ Action column.
       says so. *(Passed 2026-12-05; the callback is untested until Sportway has a callbackUrl.)*
 - [x] **16. Deleted.** Deliver a clip and delete it with the Action column. *Expect:* a row
       (original, rejected); `review: rejected`.
-- [ ] **17. Replaced.** Deliver a clip, trim it (Spara), delete the original, and move the trimmed
+- [x] **17. Replaced.** Deliver a clip, trim it (Spara), delete the original, and move the trimmed
       clip to production. *Expect:* two rows (original rejected, copy accepted); `review` goes
       `rejected`, then `replaced`.
 - [ ] **18. The post-deploy checks.** `SESPORT_INGEST_KEY="$(cat ~/ingest-key-Sportway.txt)"
