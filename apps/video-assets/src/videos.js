@@ -57,7 +57,7 @@ function listDriveVideos() {
   const stored = {};
   Object.keys(details).forEach(function (id) { stored[id] = details[id].properties; });
   const durations = driveVideoDurationsMs_(found.map(function (f) { return f.id; }));
-  const rows = found.map(function (f) { return [f.id, f.name, f.modified, String(f.size), f.relPath]; });
+  const rows = found.map(function (f) { return [f.id, f.name, f.modified, String(f.size), folderPath_(f.relPath)]; });
 
   // Plain text, so the timestamps stay as written; then the durations, as durations.
   const lastRow = sheet.getLastRow();

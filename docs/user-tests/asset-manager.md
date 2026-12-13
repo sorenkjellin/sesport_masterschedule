@@ -95,6 +95,11 @@ Each clip is validated against the profile of its Intention (column D) only (sin
       the row keeps its height; the cell's note holds the whole description. A one-line description
       has no note.
 
+- [ ] **94. Path shows the folder only.** Video → Lista videor i Google Drive, and Bilder → Lista bilder i
+      Google Drive. *Expect:* Path in Video Assets and Image Assets is the folder without the file name,
+      starting with "/": "/" for a file directly in the Video (or Images) folder, "/Editorial" for one
+      in a subfolder. Rows are still grouped by folder.
+
 - [ ] **22. A clip put straight into a production folder,** then Video → Lista videor. *Expect:*
       its Path dark grey.
 - [ ] **23. Video → Analysera videor utan metadata,** with Video Assets open. *Expect:* the grey

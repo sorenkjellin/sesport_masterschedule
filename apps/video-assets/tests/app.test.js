@@ -121,7 +121,7 @@ test('listDriveVideos keeps each video\'s Recipient status (the old DMC-status a
   ['1,6', '2,6', '4,6'].forEach((k) => sheet.checkboxes.add(k));
   gas.listDriveVideos();
   assert.deepEqual(plain(sheet.data[0]), VIDEO_HEADERS);
-  assert.equal(sheet.data[1][4], 'a.mp4', 'Path is the path inside the Video folder');
+  assert.equal(sheet.data[1][4], '/', 'Path is the folder inside the Video folder, without the name');
   const rows = plain(sheet.data.slice(1, 5)).map((r) => [r[0], r[6], r[7]]);
   assert.deepEqual(rows, [
     ['a', '', ''],
@@ -940,7 +940,7 @@ test('Video Assets: Drive\'s duration as a Sheets duration, in whole seconds', (
   gas.listDriveVideos();
   assert.equal(sheet.data[1][5], 1 / 86400, 'the fake Drive says 1000 ms');
   assert.deepEqual(sheet.getRange(2, 6).getDisplayValues(), [['0:00:01']]);
-  assert.equal(sheet.data[1][4], 'a.mp4', 'Path is still text in E');
+  assert.equal(sheet.data[1][4], '/', 'Path is still text in E');
 });
 
 test('Video Assets lists MXF clips (Drive calls them application/mxf), and no other files', () => {
@@ -1473,6 +1473,7 @@ test('Video Assets: Intention and the delivery\'s metadata in I-P; the probe res
     ['hand.mov', 2 / 86400, 'Graphics', '', '', '', '', '', '', ''],
   ]);
   assert.equal(rows[1][3], '4096', 'Size stays');
+  assert.deepEqual(rows.slice(1).map((r) => r[4]), ['/Editorial', '/Editorial'], 'Path: the folder, without the name');
   assert.equal(sheet.notes.get('1,1'), 'Duration: 0:01:35\nFrame rate: 50\nCodec: H.264 Main\nProbed: 2026-12-05 15:00');
   assert.equal(sheet.notes.get('2,1') || '', '', 'not probed: no note');
   assert.equal(sheet.notes.get('1,15') || '', '', 'a one-line description: no note');
@@ -1701,9 +1702,9 @@ test('listDriveImages lists the Images folder with sizes, aspect and path, and r
   gas.listDriveImages();
   assert.deepEqual(plain(sheet.data.filter((r) => r.some((v) => v !== ''))), [
     IMAGE_HEADERS_T,
-    ['b', 'Handboll.jpg', '2026-12-02T10:00:00.000Z', 999, 2000, 3000, '2:3', 'Genre/Handboll.jpg'],
-    ['c', 'Wide.svg', '2026-12-02T11:00:00.000Z', 10, '', '', '', 'Genre/Wide.svg'],
-    ['a', 'Logo.png', '2026-12-01T10:00:00.000Z', 2048, 1920, 1080, '16:9', 'Logo.png'],
+    ['b', 'Handboll.jpg', '2026-12-02T10:00:00.000Z', 999, 2000, 3000, '2:3', '/Genre'],
+    ['c', 'Wide.svg', '2026-12-02T11:00:00.000Z', 10, '', '', '', '/Genre'],
+    ['a', 'Logo.png', '2026-12-01T10:00:00.000Z', 2048, 1920, 1080, '16:9', '/'],
   ]);
   assert.equal(lists.length, 2);
   assert.equal(sheet.links.get('1,2'), 'https://drive.google.com/file/d/b/view');

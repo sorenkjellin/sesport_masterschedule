@@ -21,6 +21,14 @@ test('optionalProperty_ falls back when the property is missing or empty', () =>
   assert.equal(gas.optionalProperty_('NOPE', 'd'), 'd');
 });
 
+test('folderPath_ is the folder part of a relPath, from "/": the name has its own column', () => {
+  const gas = lib();
+  assert.equal(gas.folderPath_('a.mp4'), '/');
+  assert.equal(gas.folderPath_('Editorial/a.mp4'), '/Editorial');
+  assert.equal(gas.folderPath_('Editorial/2026/a-b.mp4'), '/Editorial/2026');
+  assert.equal(gas.folderPath_(''), '/');
+});
+
 test('trimSlashes_ removes leading and trailing slashes only', () => {
   const gas = lib();
   assert.equal(gas.trimSlashes_('//images/genre//'), 'images/genre');

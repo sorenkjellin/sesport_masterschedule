@@ -26,7 +26,7 @@ function listDriveImages() {
     range.setNumberFormat('@');
     sheet.getRange(2, 4, found.length, 3).setNumberFormat('0');
     range.setValues(found.map(function (f) {
-      return [f.id, f.name, f.modified, f.size, f.width || '', f.height || '', imageAspect_(f.width, f.height), f.relPath];
+      return [f.id, f.name, f.modified, f.size, f.width || '', f.height || '', imageAspect_(f.width, f.height), folderPath_(f.relPath)];
     }));
     // Each image's modified time links to its preview in Drive, as in Video Assets.
     writeLinkedCells_(sheet, 2, 3, found.map(function (f) { return { text: f.modified, url: driveFileUrl_(f.id) }; }));
