@@ -41,4 +41,4 @@ gcloud run jobs deploy "$JOB" \
   --memory 512Mi
 
 echo
-echo "Deployed. In the sheet: tick a clip in Video Assets and choose Video → Skicka markerade till DMC."
+echo "Deployed. In the sheet: choose Send to Playout in a clip's Action column in Video Assets."
