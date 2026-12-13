@@ -89,13 +89,13 @@ Each clip is validated against the profile of its Intention (column D) only (sin
       I–P (empty for clips uploaded by hand, Intention filled in for those moved since 2026-12-05); a
       note on each probed clip's name with Duration, Frame rate, Width … and Probed, a line each.
 
-- [ ] **93. A description of several lines in Video Assets.** Move a delivered clip whose Description
+- [x] **93. A description of several lines in Video Assets.** Move a delivered clip whose Description
       has line breaks (e.g. a trimmed copy: the supplier's text, a blank line, what was done) to
       production, then Video → Lista videor. *Expect:* Description (P) shows only its first line and
       the row keeps its height; the cell's note holds the whole description. A one-line description
       has no note.
 
-- [ ] **94. Path shows the folder only.** Video → Lista videor i Google Drive, and Bilder → Lista bilder i
+- [x] **94. Path shows the folder only.** Video → Lista videor i Google Drive, and Bilder → Lista bilder i
       Google Drive. *Expect:* Path in Video Assets and Image Assets is the folder without the file name,
       starting with "/": "/" for a file directly in the Video (or Images) folder, "/Editorial" for one
       in a subfolder. Rows are still grouped by folder.
