@@ -231,6 +231,28 @@ test('a finished or failed send does not stop the next one', () => {
   assert.match(sheet.data[2][7], /^Playout: Köad /, 'the latest send replaces the status');
 });
 
+test('a name with å, ä or ö goes to DMC in plain ASCII: the message says what it is called there', () => {
+  const { choose, runs, toasts } = dmcProject([videoRow('a', 'Målgörare i Älvsjö.mp4')]);
+  choose(2, 'Send to Playout');
+  assert.equal(runs().length, 1);
+  assert.equal(toasts[1], '"Målgörare i Älvsjö.mp4" skickas till playout som "Maalgoerare i Aelvsjoe.mp4". Följ den i Recipient status.');
+});
+
+test('two clips whose names become the same at DMC are not sent at once', () => {
+  const { sheet, choose, runs } = dmcProject([videoRow('a1', 'Mål.mp4', 'Playout: Köad 2026-11-22 09:00'), videoRow('a2', 'Maal.mp4')]);
+  choose(3, 'Send to Playout');
+  assert.equal(runs().length, 0);
+  assert.match(sheet.data[2][7], /^Playout: Fel: en annan fil med samma namn \(rad 2\)/);
+});
+
+test('dmcFileName_ (Asset Manager) and ftpName (the DMC job) give every name the same ASCII name', () => {
+  const { gas } = dmcProject([videoRow('a', 'a.mp4')]);
+  const { ftpName } = require('../../../services/dmc-transfer/src/transfer');
+  const names = ['Målgörare i Älvsjö.mp4', 'ÅRE ÖSTERSUND.mp4', 'Åre-Östersund.mp4', 'Ö.mp4', 'BJÖRN.mov', 'a/b\\c.mp4',
+    'Café Müller.mp4', 'Strauß.mp4', 'Ærø Øst.mp4', 'Ma\u030al.mp4', 'Mål 🎬.mp4', ' plain.mp4 '];
+  assert.deepEqual(names.map((n) => gas.dmcFileName_(n)), names.map(ftpName));
+});
+
 test('a clip is not sent while another with the same name is on its way (they would overwrite each other)', () => {
   const { sheet, choose, runs } = dmcProject([videoRow('a1', 'a.mp4', 'Playout: Köad 2026-11-22 09:00'), videoRow('a2', 'a.mp4'),
     videoRow('a3', 'b.mp4', 'Archive: Köad 2026-11-22 09:00'), videoRow('a4', 'b.mp4')]);

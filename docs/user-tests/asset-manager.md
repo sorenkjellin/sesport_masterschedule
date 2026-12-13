@@ -113,6 +113,9 @@ Each clip is validated against the profile of its Intention (column D) only (sin
       Send to Playout in a small clip's Action column. *Expect:* "Sending … to playout…" at once,
       then Recipient status Playout: Köad → Playout: Skickar … → Playout: Skickad. If it stays at Köad, note the time and check the
       job's logs.
+- [ ] ⏸ **25d. A name with å, ä or ö** (when DMC is staffed). Send to Playout a clip named e.g.
+      "Målgörare Älvsjö.mp4". *Expect:* the message says it is sent as "Maalgoerare Aelvsjoe.mp4";
+      DMC receives it under that name, and the clip keeps its name in Drive.
 - [ ] **25b. Send a clip that is already on its way.** *Expect:* nothing is sent, and a message
       says it is on its way.
 - [ ] **25c. Delete from Video Assets.** Choose Delete for a clip you can spare. *Expect:* the row

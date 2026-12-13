@@ -185,6 +185,16 @@ test('taskFileIds shares the clips between the tasks, all of them to one task by
 
 test('ftpName, progressText and stamp', () => {
   assert.equal(ftpName(' a/b\\c.mp4 '), 'a-b-c.mp4');
+  // DMC's playout does not cope with å, ä, ö: plain, readable ASCII.
+  assert.equal(ftpName('Målgörare i Älvsjö.mp4'), 'Maalgoerare i Aelvsjoe.mp4');
+  assert.equal(ftpName('ÅRE ÖSTERSUND.mp4'), 'AARE OESTERSUND.mp4', 'a word in capitals stays in capitals');
+  assert.equal(ftpName('Åre-Östersund.mp4'), 'Aare-Oestersund.mp4');
+  assert.equal(ftpName('Ö.mp4'), 'Oe.mp4');
+  assert.equal(ftpName('BJÖRN.mov'), 'BJOERN.mov');
+  assert.equal(ftpName('Ma\u030al.mp4'), 'Maal.mp4', 'an å sent as a + ring (macOS)');
+  assert.equal(ftpName('Café Müller, Strauß.mp4'), 'Cafe Muller, Strauss.mp4');
+  assert.equal(ftpName('Ærø Øst.mp4'), 'Aeroe Oest.mp4');
+  assert.equal(ftpName('Mål 🎬.mp4'), 'Maal -.mp4', 'anything else outside ASCII becomes "-"');
   assert.equal(progressText(1.2e9, 4.8e9), 'Skickar 1.2 GB av 4.8 GB (25 %)');
   assert.equal(progressText(300e6, 4.8e9), 'Skickar 300 MB av 4.8 GB (6 %)');
   assert.equal(progressText(300e6, NaN), 'Skickar 300 MB');

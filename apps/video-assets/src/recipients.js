@@ -16,6 +16,8 @@
 //   label          its name, in messages and before its statuses, e.g. "Playout"
 //   formerHeaders  columns that held only its statuses before (unprefixed); they carry over
 //   job            function returning the Cloud Run job, { project, region, name }
+//   remoteName     optional: function from a clip's name to the name it gets at the recipient, when
+//                  that differs (DMC: plain ASCII); two clips with the same one would overwrite
 //   checks         for the post-deploy tests: requiredEnv (the job's settings that must be set),
 //                  secretEnv (a setting holding a secret the job's account must be able to read),
 //                  deployScript, and describe(env) (where it delivers, for the log)
@@ -71,9 +73,11 @@ function sendToRecipient_(recipient, sheet, row, requestedBy) {
     return `"${name}" är redan på väg: "${status}". Töm ${RECIPIENT_STATUS_HEADER} om den har fastnat.`;
   }
   // The recipient gets every clip in the same place, so one with the same name would overwrite it.
+  const remoteName = recipient.remoteName || function (n) { return n; };
+  const remote = remoteName(name);
   const twin = rows.findIndex(function (o, i) {
     const other = String(o[statusCol - 1]);
-    return i !== row - 2 && String(o[1]) === name && isOnItsWay_(other) &&
+    return i !== row - 2 && remoteName(String(o[1])) === remote && isOnItsWay_(other) &&
       (other.indexOf(prefix) === 0 || !/^[^:]+: /.test(other)); // to this recipient, or from before names
   });
   if (twin >= 0) {
@@ -102,7 +106,8 @@ function sendToRecipient_(recipient, sheet, row, requestedBy) {
     setStatus('Fel: överföringen startade inte: ' + e.message);
     return `"${name}" skickades inte: ${e.message}`;
   }
-  return `"${name}" skickas till ${recipient.label.toLowerCase()}. Följ den i ${RECIPIENT_STATUS_HEADER}.`;
+  const as = remote === name ? '' : ` som "${remote}"`;
+  return `"${name}" skickas till ${recipient.label.toLowerCase()}${as}. Följ den i ${RECIPIENT_STATUS_HEADER}.`;
 }
 
 // --- Permissions --------------------------------------------------------------

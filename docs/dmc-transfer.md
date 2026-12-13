@@ -21,7 +21,13 @@ is described in one place (`dmcRecipient_` in `apps/video-assets/src/dmcTransfer
    the clip to the trash.
 3. The job (`services/dmc-transfer`) streams each clip from Drive to DMC. It uploads to
    `<name>.part`, checks that the size at DMC matches the size in Drive, then renames the file to
-   its Drive name, overwriting any existing file with that name. Clips are not put in subfolders.
+   its name at DMC, overwriting any existing file with that name. Clips are not put in subfolders.
+   **The name at DMC is plain ASCII**, since DMC's playout does not cope with Swedish letters:
+   å → aa, ä → ae, ö → oe (Å → Aa, or AA in a word in capitals: "ÅRE" → "AARE"), also æ → ae and
+   ø → oe; other accents are dropped (é → e), ß → ss, anything else outside ASCII becomes "-", and
+   "/" or "\" too. The Drive file keeps its name. The Asset Manager's message says the name at DMC
+   when it differs, and two clips whose names become the same ("Mål.mp4", "Maal.mp4") are not sent
+   at once (`ftpName` in the job, `dmcFileName_` in the Asset Manager; a test keeps them equal).
 4. The job writes progress to **Recipient status** (column H), each status starting with
    *Playout:*: *Playout: Skickar … (25 %)* → *Playout: Skickad <time>*, or *Playout: Fel: <reason>*.
    The app tells the job the column and the prefix. Recipient status holds a clip's latest send,

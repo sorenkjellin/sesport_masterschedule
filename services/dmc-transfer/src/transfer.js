@@ -45,9 +45,36 @@ function taskFileIds(env) {
   return ids.filter((_, i) => i % count === index);
 }
 
-/** The name a Drive file gets at DMC: its Drive name, with "/" and "\" (folders to FTP) as "-". */
+const NORDIC_LETTERS = { 'å': 'aa', 'ä': 'ae', 'ö': 'oe', 'æ': 'ae', 'ø': 'oe' };
+
+/**
+ * A name in plain ASCII, readable: å → aa, ä → ae, ö → oe (and æ → ae, ø → oe), capitals as
+ * "Aa" or, in a word in capitals, "AA"; other accents dropped (é → e, ü → u), ß → ss, and any other
+ * character outside ASCII as "-". DMC's playout does not cope with other characters.
+ * The same as dmcFileName_ in apps/video-assets/src/dmcTransfer.js (a test holds them together).
+ */
+function asciiName(name) {
+  const s = String(name).normalize('NFC'); // a Mac may send "å" as "a" + a ring: one letter again
+  const isLetter = function (c) { return !!c && c.toLowerCase() !== c.toUpperCase(); };
+  const isUpper = function (c) { return isLetter(c) && c === c.toUpperCase(); };
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    const pair = NORDIC_LETTERS[c.toLowerCase()];
+    if (!pair) out += c;
+    else if (!isUpper(c)) out += pair;
+    // "ÅRE" → "AARE", "Åre" → "Aare": in capitals when the word is.
+    else out += isUpper(s[i + 1]) || (!isLetter(s[i + 1]) && isUpper(s[i - 1])) ? pair.toUpperCase() : pair[0].toUpperCase() + pair[1];
+  }
+  return out.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u00df/g, 'ss').replace(/[^\x20-\x7e]/gu, '-');
+}
+
+/**
+ * The name a Drive file gets at DMC: its Drive name in plain ASCII (asciiName), with "/" and "\"
+ * (folders to FTP) as "-".
+ */
 function ftpName(driveName) {
-  return String(driveName).replace(/[/\\]/g, '-').trim();
+  return asciiName(driveName).replace(/[/\\]/g, '-').trim();
 }
 
 function formatBytes(n) {
@@ -145,4 +172,4 @@ async function sendClip(fileId, deps) {
   }
 }
 
-module.exports = { configFromEnv, taskFileIds, ftpName, progressText, stamp, sendClip };
+module.exports = { configFromEnv, taskFileIds, asciiName, ftpName, progressText, stamp, sendClip };
